@@ -36,7 +36,7 @@ RSpec.describe "Predicates: Gt" do
       let(:input) { {foo: ""} }
 
       it "is raises error" do
-        expect { result }.to raise_error(ArgumentError, "comparison of String with 23 failed")
+        expect { result }.to raise_comparison_argument_error("comparison of String with 23 failed")
       end
     end
 
@@ -100,7 +100,7 @@ RSpec.describe "Predicates: Gt" do
       let(:input) { {foo: ""} }
 
       it "is raises error" do
-        expect { result }.to raise_error(ArgumentError, "comparison of String with 23 failed")
+        expect { result }.to raise_comparison_argument_error("comparison of String with 23 failed")
       end
     end
 
@@ -166,7 +166,7 @@ RSpec.describe "Predicates: Gt" do
           let(:input) { {foo: ""} }
 
           it "is raises error" do
-            expect { result }.to raise_error(ArgumentError, "comparison of String with 23 failed")
+            expect { result }.to raise_comparison_argument_error("comparison of String with 23 failed")
           end
         end
 
@@ -294,7 +294,7 @@ RSpec.describe "Predicates: Gt" do
           let(:input) { {foo: ""} }
 
           it "is raises error" do
-            expect { result }.to raise_error(ArgumentError, "comparison of String with 23 failed")
+            expect { result }.to raise_comparison_argument_error("comparison of String with 23 failed")
           end
         end
 
@@ -360,7 +360,7 @@ RSpec.describe "Predicates: Gt" do
           let(:input) { {foo: ""} }
 
           it "is raises error" do
-            expect { result }.to raise_error(ArgumentError, "comparison of String with 23 failed")
+            expect { result }.to raise_comparison_argument_error("comparison of String with 23 failed")
           end
         end
 
@@ -488,7 +488,7 @@ RSpec.describe "Predicates: Gt" do
           let(:input) { {foo: ""} }
 
           it "is raises error" do
-            expect { result }.to raise_error(ArgumentError, "comparison of String with 23 failed")
+            expect { result }.to raise_comparison_argument_error("comparison of String with 23 failed")
           end
         end
 
