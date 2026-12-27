@@ -20,6 +20,7 @@ module Dry
           # @api private
           def initialize(*args, messages)
             super(*args.map { [_1].flatten })
+            @schema_branch = args.any? { Or.schema_branch?(_1) }
             @messages = messages
             message = left.first
             @path = message.path
@@ -58,12 +59,8 @@ module Dry
           end
 
           # @api private
-          def to_or(root)
-            to_ored = [left, right].map do |msgs|
-              msgs.map { _1.to_or(root) }
-            end
-
-            self.class.new(*to_ored, messages)
+          def schema_branch?
+            @schema_branch
           end
         end
       end

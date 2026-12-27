@@ -14,6 +14,15 @@ RSpec.describe Dry::Schema::Message::Or::MultiPath do
   end
 
   describe "#to_h" do
+    it "does not reuse a cached absolute path when rendering an alternative" do
+      missing = message(:foo, :bar)
+      expect(missing.to_h).to eq(foo: {bar: ["is missing"]})
+
+      expect(described_class.new([missing], [message(:foo, :baz)]).to_h).to eq(
+        foo: {or: [{bar: ["is missing"]}, {baz: ["is missing"]}]}
+      )
+    end
+
     it "works with two arrays of messages" do
       result = described_class.new(
         [message(:foo, :bar)],

@@ -8,89 +8,49 @@ module Dry
         #
         # @api public
         class MultiPath < Abstract
-          # @api private
-          class MessageArray
-            # @api private
-            def initialize(messages)
-              @messages = messages.flatten
-            end
-
-            # @api private
-            def _paths
-              @messages.map(&:_path)
-            end
-
-            # @api private
-            def to_or(root)
-              self.class.new(@messages.map { _1.to_or(root) })
-            end
-
-            # @api private
-            def to_h
-              MessageSet.new(@messages).to_h
-            end
-          end
-
-          MESSAGE_ARRAY_HANDLER = -> { MessageArray.new(_1) }
-
-          # @api private
-          def self.handler(message)
-            case message
-            when self
-              IDENTITY
-            when Array
-              MESSAGE_ARRAY_HANDLER
-            end
-          end
-
           # @api public
           def to_h
-            @to_h ||= Path[[*root, :or]].to_h(messages.map(&:to_h))
-          end
-
-          # @api private
-          def messages
-            @messages ||= _messages.flat_map { _1.to_or(root) }
+            @to_h ||= Path[[*root, :or]].to_h(alternatives)
           end
 
           # @api private
           def root
-            @root ||= _paths.reduce(:&)
+            @root ||= branches.flatten.map(&:_path).reduce(:&)
           end
+          alias_method :path, :root
+          alias_method :_path, :root
 
           # @api private
-          def path
-            root
-          end
-
-          # @api private
-          def _path
-            @_path ||= Path[root]
-          end
-
-          # @api private
-          def _paths
-            @paths ||= _messages.flat_map(&:_paths)
-          end
-
-          # @api private
-          def to_or(root)
-            self.root == root ? messages : [self]
+          def alternatives
+            @alternatives ||= branches.flat_map do |branch|
+              if branch.is_a?(MultiPath) && branch.root == root
+                branch.alternatives
+              else
+                [relative_errors(branch)]
+              end
+            end
           end
 
           private
 
-          # @api private
-          def _messages
-            @_messages ||= [left, right].map do |message|
-              handler = self.class.handler(message)
+          def relative_errors(branch)
+            MessageSet[[branch]].merge_messages do |message|
+              # Nested disjunctions with their own root retain their full path.
+              if root.keys.empty? || (message.is_a?(MultiPath) && message.root != root)
+                message.to_h
+              else
+                message.to_h.dig(*root.keys)
+              end
+            end
+          end
 
-              unless handler
-                raise ArgumentError,
-                  "#{message.inspect} is of unknown type #{message.class.inspect}"
+          def branches
+            @branches ||= [left, right].map do |branch|
+              unless Or.schema_branch?(branch)
+                raise ArgumentError, "#{branch.inspect} is of unknown type #{branch.class.inspect}"
               end
 
-              handler.(message)
+              branch.is_a?(::Array) && branch.size == 1 && branch.first.is_a?(MultiPath) ? branch.first : branch
             end
           end
         end

@@ -190,6 +190,57 @@ RSpec.describe Dry::Schema, "OR messages" do
     end
   end
 
+  it "keeps both sides of a balanced tree of alternatives in declaration order" do
+    names = %i[login name nickname email]
+    a, b, c, d = names.map { |key| Dry::Schema.define { required(key) } }
+    schema = Dry::Schema.define { required(:user) { (a | b) | (c | d) } }
+
+    expect(schema.(user: {}).errors.to_h).to eql(
+      user: {or: names.map { |key| {key => ["is missing"]} }}
+    )
+  end
+
+  it "keeps the combined error when two schemas share a path and a third uses another" do
+    number = Dry::Schema.define { required(:id).filled(:integer) }
+    text = Dry::Schema.define { required(:id).filled(:string) }
+    other = Dry::Schema.define { required(:name) }
+    schema = Dry::Schema.define { required(:user) { (number | text) | other } }
+
+    expect(schema.(user: {id: false}).errors.to_h).to eql(
+      user: {or: [{id: ["must be an integer or must be a string"]}, {name: ["is missing"]}]}
+    )
+  end
+
+  it "prefers errors for every array element over a failed scalar alternative" do
+    schema = Dry::Schema.define do
+      required(:values) { value(:array?).each(:int?) | str? }
+    end
+
+    expect(schema.(values: %w[a b]).errors.to_h).to eql(
+      values: {0 => ["must be an integer"], 1 => ["must be an integer"]}
+    )
+  end
+
+  it "can compare a combined error for an array element with a parent error" do
+    schema = Dry::Schema.define do
+      required(:values) { (value(:array?).each(:int?) | value(:array?).each(:str?)) | nil? }
+    end
+
+    expect(schema.(values: [true]).errors.to_h).to eql(
+      values: {0 => ["must be an integer or must be a string"]}
+    )
+  end
+
+  it "renders schema failures both at and below their common path" do
+    scalar = Dry::Schema.define { required(:value).filled(:string) }
+    object = Dry::Schema.define { required(:value).hash { required(:name) } }
+    schema = Dry::Schema.define { required(:user) { scalar | object } }
+
+    expect(schema.(user: {value: {}}).errors.to_h).to eql(
+      user: {value: {or: [["must be a string"], {name: ["is missing"]}]}}
+    )
+  end
+
   context "a very complicated schema" do
     foo_schema_base = Dry::Schema.JSON do
       required(:type).filled(:string)

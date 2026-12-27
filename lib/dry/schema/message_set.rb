@@ -101,6 +101,14 @@ module Dry
         super
       end
 
+      # An OR branch can contain messages at the common path as well as
+      # below it, so its relative representation may be an array or a hash.
+      #
+      # @api private
+      def merge_messages(&)
+        combine_message_values(messages.map(&))
+      end
+
       private
 
       # @api private
