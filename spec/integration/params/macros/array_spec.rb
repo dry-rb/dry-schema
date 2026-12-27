@@ -282,6 +282,50 @@ RSpec.describe "Params / Macros / array" do
     )
   end
 
+  it "keeps rejected integer conversions separate from equal valid values at other indices" do
+    add = Types::Integer.constructor { |value| value.to_i + 1 }
+    subtract = Types::Integer.constructor { |value| value.to_i - 1 }
+    seen = []
+    schema = Dry::Schema.Params do
+      required(:rows).array { value(add, eql?: 1) | value(subtract, eql?: 3) }
+      after(:value_coercer) { |result| seen << result[:rows].dup }
+    end
+
+    result = schema.(rows: [4, "2", 0, 2, 4])
+    expect(result[:rows]).to eq([3, 3, 1, 3, 3])
+    expect(seen).to eq([result[:rows]])
+    expect(result.errors.to_h).to eq(rows: {
+      1 => ["must be equal to 1 or must be equal to 3"],
+      3 => ["must be equal to 1 or must be equal to 3"]
+    })
+  end
+
+  it "checks a replacement for a rejected boolean supplied by a callback" do
+    yes = Types::Bool.constructor { true }
+    no = Types::Bool.constructor { false }
+    schema = Dry::Schema.Params do
+      required(:rows).array { value(yes, eql?: false) | value(no, eql?: true) }
+      after(:value_coercer) { |result| result[:rows][1] = false }
+    end
+
+    result = schema.(rows: [true, true])
+    expect(result[:rows]).to eq([true, false])
+    expect(result.errors.to_h.keys).to eq([:rows])
+    expect(result.errors.to_h.fetch(:rows).keys).to eq([0])
+  end
+
+  it "exposes ordinary values and predicate inputs after both scalar branches fail" do
+    yes = Types::Bool.constructor { true }
+    no = Types::Bool.constructor { false }
+    schema = Dry::Schema.Params do
+      required(:flag) { value(yes, eql?: false) | value(no, eql?: true) }
+    end
+
+    result = schema.(flag: false)
+    expect(result.to_h).to eq(flag: true)
+    expect(result.errors.first.to_a.map(&:input)).to eq([true, false])
+  end
+
   it "retains compatible fields from each successful hash alternative" do
     left, right = %i[x y].map do |key|
       Dry::Schema.Params do

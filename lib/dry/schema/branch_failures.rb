@@ -8,6 +8,7 @@ module Dry
     # @api private
     class BranchFailures
       KEY = :__dry_schema_branch_failures__
+      Scalar = ::Data.define(:value)
 
       # Thread#[] is fiber-local. Restore the outer call even when a callback
       # runs another schema or raises an exception.
@@ -30,6 +31,34 @@ module Dry
         @entries = {}.compare_by_identity
       end
 
+      # An integer or boolean can occur at several indices with different
+      # outcomes. Give each failure its own identity in the rule input only.
+      def identify(value)
+        case value
+        when ::Array, ::Hash then value
+        when ::String then value.dup
+        else
+          @scalars = true
+          Scalar.new(value)
+        end
+      end
+
+      def output(values)
+        return values unless @scalars
+
+        @rule_input = values
+        map_values(values) { |value, _| value.is_a?(Scalar) ? value.value : value }
+      end
+
+      def rule_input(values)
+        return values unless @rule_input
+        return @rule_input unless @callbacks
+
+        map_values(values, @rule_input) do |value, original|
+          original.is_a?(Scalar) && original.value.eql?(value) ? original : value
+        end
+      end
+
       def record(output, rules, &failure)
         entries = @entries[output] ||= {}
         entries[rules] = [@callbacks && snapshot(output), failure]
@@ -47,6 +76,24 @@ module Dry
       end
 
       private
+
+      def map_values(value, original = nil, seen = {}.compare_by_identity, &block)
+        return seen[value] if seen.key?(value)
+
+        case value
+        when ::Hash, ::Array
+          copy = seen[value] = value.dup
+          source = original.is_a?(value.class) ? original : EMPTY_HASH
+          keys = value.is_a?(::Hash) ? value.each_key : value.each_index
+          keys.each { |key| copy[key] = map_values(value[key], source[key], seen, &block) }
+          # Copying a container must keep its original comparison snapshot,
+          # even when a callback has changed another field in that container.
+          @entries[copy] = @entries[value] if @entries.key?(value)
+          copy
+        else
+          yield(value, original)
+        end
+      end
 
       def snapshot(value, seen = {}.compare_by_identity)
         return seen[value] if seen.key?(value)

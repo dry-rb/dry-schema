@@ -23,11 +23,12 @@ module Dry
       # @api private
       def call(input)
         results = EMPTY_ARRAY.dup
+        values = BranchFailures.current&.rule_input(input.to_h) || input.to_h
 
         rules.each do |name, rule|
           next if input.error?(name)
 
-          result = rule.(input.to_h)
+          result = rule.(values)
           results << result if result.failure?
         end
 

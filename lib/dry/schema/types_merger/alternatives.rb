@@ -68,8 +68,7 @@ module Dry
 
         def failed_result(tree, candidates)
           output = candidates.map(&:value).reduce { |a, b| combine(a, b) }
-          output = output.dup if output.is_a?(::String)
-          record_failure(tree, output)
+          output = record_failure(tree, output)
 
           if candidates.all? { |candidate| candidate.result.failure? }
             ::Dry::Types::Result::Failure.new(output, candidates.first.result.error)
@@ -79,15 +78,17 @@ module Dry
         end
 
         def record_failure(tree, output)
-          return unless BranchFailures.current
-          return unless output.is_a?(::Hash) || output.is_a?(::Array) || output.is_a?(::String)
+          failures = BranchFailures.current
+          return output unless failures
 
           failure = failure_for(tree)
-          return unless failure
+          return output unless failure
 
-          BranchFailures.current.record(output, options[:rules]) do |recheck|
+          output = failures.identify(output)
+          failures.record(output, options[:rules]) do |recheck|
             recheck ? failure_for(tree) : failure
           end
+          output
         end
 
         def failure_for(tree)

@@ -17,6 +17,13 @@ module Dry
 
       # @api private
       def call(input)
+        values = coerce(input)
+        BranchFailures.current&.output(values) || values
+      end
+
+      private
+
+      def coerce(input)
         if input.success?
           type_schema[input.to_h]
         else
