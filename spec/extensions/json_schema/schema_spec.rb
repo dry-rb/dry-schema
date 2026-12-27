@@ -128,6 +128,16 @@ RSpec.describe Dry::Schema::JSON, "#json_schema" do
     end
   end
 
+  it "accepts nil for a maybe value with an enum constraint" do
+    schema = Dry::Schema.JSON do
+      required(:color).maybe(:string, included_in?: %w[red blue])
+    end
+    validator = JSONSchemer.schema(schema.json_schema)
+
+    expect([nil, "red", "green"].select { |color| validator.valid?({"color" => color}) })
+      .to eq([nil, "red"])
+  end
+
   context "when using maybe array types" do
     include_examples "metaschema validation"
 
@@ -187,6 +197,154 @@ RSpec.describe Dry::Schema::JSON, "#json_schema" do
         },
         required: %w[list]
       )
+    end
+  end
+
+  describe "combined predicates" do
+    it "applies filled to strings, arrays and objects inside an alternative" do
+      schema = Dry::Schema.JSON do
+        required(:input) { filled? | eql?("unknown") }
+        required(:list) { filled? & (str? | array?) }
+      end
+      validator = JSONSchemer.schema(schema.json_schema)
+
+      [nil, "", "abc", [], [1], {}, {"key" => 1}, false].each do |value|
+        [{"input" => value, "list" => "ok"}, {"input" => 1, "list" => value}].each do |input|
+          expect(validator.valid?(input)).to eq(schema.(input).success?), input.inspect
+        end
+      end
+    end
+
+    it "uses the type in a compound condition for array size alternatives" do
+      schema = Dry::Schema.JSON do
+        required(:value) { (array? & min_size?(1)) > (size?(1...3) | size?([4, 6])) }
+      end
+      document = schema.json_schema
+      expect(JSONSchemer.validate_schema(document).to_a).to be_empty
+      validator = JSONSchemer.schema(document)
+
+      ["anything", *Array.new(8) { |n| Array.new(n, 1) }].each do |value|
+        input = {"value" => value}
+        expect(validator.valid?(input)).to eq(schema.(input).success?), input.inspect
+      end
+    end
+
+    it "agrees with the Ruby rules for separate alternatives on an array and its elements" do
+      schema = Dry::Schema.JSON do
+        required(:tags).value(:array) { size?(1) | size?(3) }.each { str? | int? }
+      end
+      document = schema.json_schema
+      expect(JSONSchemer.validate_schema(document).to_a).to be_empty
+      validator = JSONSchemer.schema(document)
+
+      [[], ["one"], ["one", 2], [1, 2, 3], [1, false, 3], [["one"]], nil].each do |tags|
+        input = {"tags" => tags}
+        expect(validator.valid?(input)).to eq(schema.(input).success?), input.inspect
+      end
+    end
+
+    it "keeps negated alternatives within a nullable optional property" do
+      schema = Dry::Schema.JSON do
+        optional(:name).maybe(:string) { !included_in?(%w[x y]) | eql?("y") }
+      end
+      document = schema.json_schema
+      expect(JSONSchemer.validate_schema(document).to_a).to be_empty
+      validator = JSONSchemer.schema(document)
+
+      [{}, {"name" => nil}, {"name" => "x"}, {"name" => "y"}, {"name" => "z"}, {"name" => 1}].each do |input|
+        expect(validator.valid?(input)).to eq(schema.(input).success?), input.inspect
+      end
+    end
+
+    it "keeps presence-only keys in each object alternative" do
+      left = Dry::Schema.JSON { required(:left) }
+      right = Dry::Schema.JSON { required(:right) }
+      schema = Dry::Schema.JSON { required(:item).hash(left | right) }
+      validator = JSONSchemer.schema(schema.json_schema)
+
+      [{}, {"left" => nil}, {"right" => false}, {"other" => 1}].each do |item|
+        input = {"item" => item}
+        expect(validator.valid?(input)).to eq(schema.(input).success?), input.inspect
+      end
+    end
+
+    it "enforces property predicates inside composed schemas" do
+      rows = Dry::Schema.JSON { required(:rows).filled(:array) }
+      skip = Dry::Schema.JSON { required(:skip).value(:true?) }
+
+      [rows | skip, rows & skip].each do |operation|
+        schema = Dry::Schema.JSON { required(:data).hash(operation) }
+        validator = JSONSchemer.schema(schema.json_schema)
+
+        expect(validator.valid?({"data" => {"rows" => [1], "skip" => true}})).to be(true)
+        expect(validator.valid?({"data" => {"rows" => [], "skip" => false}})).to be(false)
+      end
+    end
+
+    it "requires each disjunction joined by AND to pass" do
+      schema = Dry::Schema.JSON do
+        required(:n) { (eql?(1) | eql?(2)) & (eql?(2) | eql?(3)) }
+      end
+      validator = JSONSchemer.schema(schema.json_schema)
+
+      expect([1, 2, 3].select { |n| validator.valid?({"n" => n}) }).to eq([2])
+    end
+
+    it "uses the property's type for predicates inside OR" do
+      schema = Dry::Schema.JSON do
+        required(:name) { (filled? | eql?("anonymous")) & (str? & max_size?(20)) }
+        required(:tags) { array? & (max_size?(1) | min_size?(3)) }
+      end
+      validator = JSONSchemer.schema(schema.json_schema)
+
+      expect(validator.valid?({"name" => "Jane", "tags" => []})).to be(true)
+      expect(validator.valid?({"name" => "", "tags" => []})).to be(false)
+      expect(validator.valid?({"name" => "Jane", "tags" => [1, 2]})).to be(false)
+    end
+
+    it "keeps both constraints when predicates produce the same keyword" do
+      schema = Dry::Schema.JSON do
+        required(:name) { (min_size?(3) & filled?) & str? }
+        required(:number) { (int? & filled?) & odd? }
+      end
+      validator = JSONSchemer.schema(schema.json_schema)
+
+      expect(validator.valid?({"name" => "abc", "number" => 3})).to be(true)
+      expect(validator.valid?({"name" => "a", "number" => 3})).to be(false)
+      expect(validator.valid?({"name" => "abc", "number" => 2})).to be(false)
+    end
+
+    it "applies the consequence of an implication only when its condition holds" do
+      schema = Dry::Schema.JSON do
+        required(:value) { array? > size?(2) }
+      end
+      validator = JSONSchemer.schema(schema.json_schema)
+
+      expect(["a", [], [1], [1, 2], [1, 2, 3]].select { |value|
+        validator.valid?({"value" => value})
+      }).to eq(["a", [1, 2]])
+    end
+
+    it "applies an array constant to the array itself" do
+      schema = Dry::Schema.JSON do
+        required(:list) { eql?([]) & array? }
+      end
+      validator = JSONSchemer.schema(schema.json_schema)
+
+      expect(validator.valid?({"list" => []})).to be(true)
+      expect(validator.valid?({"list" => [[]]})).to be(false)
+    end
+
+    it "applies each member constraint at the corresponding array depth" do
+      schema = Dry::Schema.JSON do
+        required(:rows).array { array(:integer) { gt?(0) | lt?(0) } }
+      end
+      validator = JSONSchemer.schema(schema.json_schema)
+
+      expect(validator.valid?({"rows" => [[-1, 1]]})).to be(true)
+      expect(validator.valid?({"rows" => [[0]]})).to be(false)
+      expect(validator.valid?({"rows" => [1]})).to be(false)
+      expect(validator.valid?({"rows" => [["text"]]})).to be(false)
     end
   end
 
@@ -331,10 +489,9 @@ RSpec.describe Dry::Schema::JSON, "#json_schema" do
         end
       end
 
-      it "raises an unknown type conversion error (fix later)" do
-        expect { schema.json_schema }.to raise_error(
-          Dry::Schema::JSONSchema::SchemaCompiler::UnknownConversionError
-        )
+      it "requires loose mode to export a standalone filled array" do
+        expect { schema.json_schema }.to raise_error(Dry::Schema::JSONSchema::SchemaCompiler::UnknownConversionError)
+        expect(schema.json_schema(loose: true)[:properties][:tags]).to eq(type: "array", minItems: 1)
       end
     end
   end
@@ -370,6 +527,29 @@ RSpec.describe Dry::Schema::JSON, "#json_schema" do
         expect { schema.json_schema(loose: true) }.not_to raise_error
       end
     end
+  end
+
+  it "omits negated unsupported predicates in loose mode" do
+    schema = Dry::Schema.JSON do
+      required(:value) { !excluded_from?(["x"]) }
+      required(:conditional) { (str? & excluded_from?(["x"])) > eql?("a") }
+    end
+
+    expect { schema.json_schema }.to raise_error(
+      Dry::Schema::JSONSchema::SchemaCompiler::UnknownConversionError
+    )
+    expect(schema.json_schema(loose: true)[:properties]).to eq(value: {}, conditional: {})
+  end
+
+  it "does not turn a negated Ruby integer storage size into an impossible JSON constraint" do
+    schema = Dry::Schema.JSON do
+      required(:id) { int? & !size?(2) }
+    end
+
+    expect { schema.json_schema }.to raise_error(
+      Dry::Schema::JSONSchema::SchemaCompiler::UnknownConversionError, /size\?/
+    )
+    expect(schema.json_schema(loose: true)[:properties][:id]).to eq(type: "integer")
   end
 
   context "when using enums" do
@@ -520,6 +700,17 @@ RSpec.describe Dry::Schema::JSON, "#json_schema" do
   end
 
   describe "special boolean predicates" do
+    it "negates each boolean constant" do
+      schema = Dry::Schema.JSON do
+        required(:off) { !true? }
+        required(:on) { !false? }
+      end
+      validator = JSONSchemer.schema(schema.json_schema)
+
+      expect(validator.valid?({"off" => false, "on" => true})).to be(true)
+      expect(validator.valid?({"off" => true, "on" => false})).to be(false)
+    end
+
     {
       true?: {},
       false?: {}

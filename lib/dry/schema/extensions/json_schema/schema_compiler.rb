@@ -12,7 +12,6 @@ module Dry
         UnknownConversionError = ::Class.new(::StandardError)
 
         IDENTITY = ->(v, _) { v }.freeze
-        TO_INTEGER = ->(v, _) { v.to_i }.freeze
 
         PREDICATE_TO_TYPE = {
           array?: {type: "array"},
@@ -26,16 +25,11 @@ module Dry
           nil?: {type: "null"},
           str?: {type: "string"},
           time?: {type: "string", format: "time"},
-          min_size?: {minLength: TO_INTEGER},
-          max_size?: {maxLength: TO_INTEGER},
-          size?: {maxLength: TO_INTEGER, minLength: TO_INTEGER},
           format?: {
             pattern: proc do |x|
               x.to_s.delete_prefix("(?-mix:").delete_suffix(")")
             end
           },
-          true?: {},
-          false?: {},
           included_in?: {enum: ->(v, _) { v.to_a }},
           eql?: {const: IDENTITY},
           filled?: EMPTY_HASH,
@@ -95,203 +89,183 @@ module Dry
 
         # @api private
         def call(ast)
-          visit(ast)
+          schema = visit(ast)
+          keys.update(schema.fetch(:properties))
+          required.merge(schema.fetch(:required))
         end
 
-        # @api private
+        private
+
+        # Each node returns a fragment for exactly one value. Only :each
+        # changes the target to an array element, and :set opens an object.
         def visit(node, opts = EMPTY_HASH)
-          meth, rest = node
-          public_send(:"visit_#{meth}", rest, opts)
+          name, body = node
+          send(:"visit_#{name}", body, opts)
+        rescue UnknownConversionError
+          raise unless loose? && !opts[:negated]
+
+          {}
         end
 
-        # @api private
-        def visit_set(node, opts = EMPTY_HASH)
-          target = (key = opts[:key]) ? self.class.new(loose: loose?) : self
-
-          node.map { |child| target.visit(child, opts.except(:member)) }
-
-          return unless key
-
-          target_info = opts[:member] ? {items: target.to_h} : target.to_h
-          type = opts[:member] ? "array" : "object"
-
-          merge_opts!(keys[key], {type: type, **target_info})
+        def visit_namespace(node, opts)
+          visit(node.last, opts)
         end
 
-        # @api private
-        def visit_and(node, opts = EMPTY_HASH)
-          left, right = node
+        def visit_set(nodes, opts)
+          properties = {}
+          mandatory = []
+          nodes.each do |node|
+            case node
+            in [:predicate, [:key?, [[:name, name], *]]]
+              mandatory << name.to_s
+              properties[name] = {}
+            in [operation, [_, [:key, [name, rule]]]]
+              mandatory << name.to_s if operation == :and
+              properties[name] = visit(rule, opts.except(:type))
+            end
+          end
 
-          # We need to know the type first to apply filled macro
-          if left[1][0] == :filled?
-            visit(right, opts)
-            visit(left, opts)
+          {type: "object", properties: properties, required: mandatory}
+        end
+
+        def visit_and(node, opts)
+          parts = conjuncts(node)
+          type = parts.filter_map { |part| type_hint(part) }.first || opts[:type]
+          composed = opts[:composed] || composed_rules?(parts)
+          context = opts.merge(type: type, composed: composed)
+          parts.map { |part| visit(part, context) }.reduce({}, &method(:combine))
+        end
+
+        def composed_rules?(parts)
+          operators = parts.map(&:first)
+          operators.include?(:or) || operators.count(:set) > 1
+        end
+
+        def combine(left, right)
+          if right.any? { |key, value| left.key?(key) && left[key] != value }
+            {allOf: [left, right]}
           else
-            visit(left, opts)
-            visit(right, opts)
+            left.merge(right)
           end
         end
 
-        # @api private
-        def visit_or(node, opts = EMPTY_HASH)
-          any_of = []
-          node.each do |child|
-            c = self.class.new(loose: loose?)
-            c.keys.update(subschema: {})
-            c.visit(child, opts.except(:member).merge(key: :subschema))
-            any_of << c.keys[:subschema]
-          end
+        def conjuncts(nodes)
+          nodes.flat_map { |node| node.first == :and ? conjuncts(node.last) : [node] }
+        end
 
-          target = keys[opts[:key]]
-          if target[:type]&.include?("array")
-            target[:items] = {anyOf: any_of}
+        def type_hint(node)
+          case node
+          in [:predicate, [predicate, _]]
+            PREDICATE_TO_TYPE.dig(predicate, :type)
+          in [:and, rules] then rules.filter_map { |rule| type_hint(rule) }.first
+          in [:set, _] then "object"
+          in [:each, _] then "array"
+          else nil
+          end
+        end
+
+        def visit_or(node, opts)
+          {anyOf: node.map { |branch| visit(branch, opts.merge(composed: true)) }}
+        end
+
+        def visit_each(node, opts)
+          {items: visit(node, opts.except(:type))}
+        end
+
+        def visit_implication(node, opts)
+          condition, consequence = node
+          case condition
+          in [:not, [:predicate, [:nil?, _]]]
+            nullable(visit(consequence, opts))
+          in [:predicate, [:array?, _]] if consequence.first == :each
+            # JSON Schema applies items to arrays only.
+            visit(consequence, opts)
           else
-            target[:anyOf] = any_of
+            context = opts.merge(composed: true)
+            condition_type = type_hint(condition) || opts[:type]
+            {anyOf: [visit_not(condition, context), visit(consequence, context.merge(type: condition_type))]}
           end
         end
 
-        # @api private
-        def visit_implication(node, opts = EMPTY_HASH)
-          # The items keyword already applies only to arrays.
-          left, right = node
-          if left[0] == :predicate && left[1][0] == :array? && right[0] == :each
-            return visit(right, opts)
-          end
-
-          node.each do |el|
-            visit(el, **opts, required: false)
-          end
-        end
-
-        # @api private
-        def visit_each(node, opts = EMPTY_HASH)
-          visit(node, opts.merge(member: true))
-        end
-
-        # @api private
-        def visit_key(node, opts = EMPTY_HASH)
-          name, rest = node
-
-          if opts.fetch(:required, :true)
-            required << name.to_s
+        def nullable(fragment)
+          # Unlike string, number and collection keywords, an enum, a const
+          # or a logical operator may also restrict null.
+          if fragment[:type] && (fragment.keys & %i[enum const not anyOf allOf]).empty?
+            fragment.merge(type: ["null", *fragment[:type]].uniq)
           else
-            opts.delete(:required)
-          end
-
-          visit(rest, opts.merge(key: name))
-        end
-
-        # @api private
-        def visit_not(node, opts = EMPTY_HASH)
-          _name, rest = node
-
-          visit_predicate(rest, opts)
-        end
-
-        # @api private
-        def visit_predicate(node, opts = EMPTY_HASH)
-          name, rest = node
-
-          return if name == :type? && rest[0][1] == ::Object
-
-          if name.equal?(:key?)
-            handle_key_predicate(rest)
-          else
-            handle_value_predicate(name, rest, opts)
+            {anyOf: [{type: "null"}, fragment]}
           end
         end
 
-        # @api private
-        def handle_key_predicate(rest)
-          prop_name = rest[0][1]
-          keys[prop_name] = {}
+        def visit_not(node, opts)
+          # Dropping an unsupported predicate under negation would invert an
+          # unconstrained schema. Omit the whole negation in loose mode.
+          {not: visit(node, opts.merge(negated: true, composed: true))}
         end
 
-        # @api private
-        def handle_value_predicate(name, rest, opts)
-          target = keys[opts[:key]]
-          type_opts = fetch_type_opts_for_predicate(name, rest, target)
-
-          if array_with_size_predicate?(target, name, opts)
-            apply_array_size_constraint(target, name, rest)
-          elsif target[:type]&.include?("array")
-            apply_array_item_constraint(target, type_opts)
-          else
-            merge_opts!(target, type_opts)
-          end
-        end
-
-        # @api private
-        def array_with_size_predicate?(target, name, opts)
-          target[:type]&.include?("array") && array_size_predicate?(name) && !opts[:member]
-        end
-
-        # @api private
-        def apply_array_size_constraint(target, name, rest)
-          array_type_opts = convert_array_size_predicate(name, rest)
-          merge_opts!(target, array_type_opts)
-        end
-
-        # @api private
-        def apply_array_item_constraint(target, type_opts)
-          target[:items] ||= {}
-          merge_opts!(target[:items], type_opts)
-        end
-
-        # @api private
-        def array_size_predicate?(name)
-          name == :min_size? || name == :max_size?
-        end
-
-        # @api private
-        def convert_array_size_predicate(name, rest)
-          value = rest[0][1].to_i
+        def visit_predicate(node, opts)
+          name, args = node
+          value = args[0][1]
           case name
-          when :min_size?
-            {minItems: value}
-          when :max_size?
-            {maxItems: value}
+          when :filled? then filled_options(opts)
+          when :min_size?, :max_size?, :size? then size_options(name, value, opts[:type])
+          when :true?, :false?
+            opts[:composed] ? {const: name == :true?} : {}
           else
-            {}
+            predicate_options(name, value, opts)
           end
         end
 
-        # @api private
-        def fetch_type_opts_for_predicate(name, rest, target)
-          type_opts = PREDICATE_TO_TYPE.fetch(name) do
-            raise_unknown_conversion_error!(:predicate, name) unless loose?
+        def predicate_options(name, value, opts)
+          return {} if name == :type? && value == ::Object
 
-            EMPTY_HASH
-          end.dup
-          type_opts.transform_values! { |v| v.respond_to?(:call) ? v.call(rest[0][1], target) : v }
-          type_opts.merge!(fetch_filled_options(target[:type], target)) if name == :filled?
-          type_opts
+          mapping = PREDICATE_TO_TYPE.fetch(name) { raise_unknown_conversion_error!(:predicate, name) }
+          mapping.transform_values { |v| v.respond_to?(:call) ? v.call(value, opts) : v }
         end
 
-        # @api private
-        def fetch_filled_options(type, _target)
-          case type
-          when "string"
-            {minLength: 1}
+        def size_options(name, value, type)
+          min, max = case type
+                     when "array" then %i[minItems maxItems]
+                     when "object" then %i[minProperties maxProperties]
+                     when "string", nil then %i[minLength maxLength]
+                     else raise_unknown_conversion_error!(:predicate, name)
+                     end
+
+          case name
+          when :min_size? then {min => value}
+          when :max_size? then {max => value}
+          when :size? then exact_size(min, max, value)
+          end
+        end
+
+        def exact_size(min, max, value)
+          case value
+          when ::Range
+            upper = value.end
+            upper -= 1 if upper && value.exclude_end?
+            {min => value.begin, max => upper}.compact
+          when ::Array
+            {anyOf: value.map { |n| {min => n, max => n} }}
+          else
+            {min => value, max => value}
+          end
+        end
+
+        def filled_options(opts)
+          if opts[:composed] && !opts[:type]
+            return {not: {type: "null"}, minLength: 1, minItems: 1, minProperties: 1}
+          end
+
+          case opts[:type]
+          when "string" then {minLength: 1}
+          when "object" then {minProperties: 1}
           when "array"
-            raise_unknown_conversion_error!(:type, :array) unless loose?
+            raise_unknown_conversion_error!(:type, :array) unless loose? || opts[:composed]
 
-            {not: {type: "null"}}
+            {minItems: 1}
           else
             {not: {type: "null"}}
           end
-        end
-
-        # @api private
-        def merge_opts!(orig_opts, new_opts)
-          new_type = new_opts[:type]
-          orig_type = orig_opts[:type]
-
-          if orig_type && new_type && orig_type != new_type
-            new_opts[:type] = [orig_type, new_type].flatten.uniq
-          end
-
-          orig_opts.merge!(new_opts)
         end
 
         # @api private
