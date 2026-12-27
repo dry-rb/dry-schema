@@ -47,7 +47,7 @@ module Dry
 
           if (type_rule = opts[:type_rule])
             trace.append(type_rule).evaluate(*predicates, **trace_opts)
-            trace.append(new(chain: false).instance_exec(&)) if block_given?
+            trace.append(evaluate_block(&)) if block_given?
           else
             trace.evaluate(*predicates, **trace_opts)
 
@@ -56,7 +56,7 @@ module Dry
             elsif type_spec.is_a?(::Dry::Types::Type) && hash_type?(type_spec)
               hash(type_spec)
             elsif block_given?
-              trace.append(new(chain: false).instance_exec(&))
+              trace.append(evaluate_block(&))
             end
           end
 
@@ -98,6 +98,12 @@ module Dry
         end
 
         private
+
+        def evaluate_block(&)
+          return new(chain: false).instance_exec(&) unless schema_dsl
+
+          ValueBlock.new(name: name, schema_dsl: schema_dsl, compiler: schema_dsl.compiler).evaluate(&)
+        end
 
         # @api private
         def method_missing(meth, ...)

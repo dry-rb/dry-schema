@@ -275,6 +275,36 @@ RSpec.describe Dry::Schema::Params do
     expect(schema.call(row: {v: cell.new(:waiting), x: 1, y: 2})).to be_success
   end
 
+  it "retains nullable collections and their coercion order across OR branches", :aggregate_failures do
+    schema_with_rows = Dry::Schema.Params do
+      required(:options).hash { required(:count).filled(:integer) }
+      required(:rows).array(:hash) { required(:count).filled(:integer) }
+    end
+    nullable_schemas = %i[limit offset].map do |key|
+      Dry::Schema.Params do
+        required(:options).maybe(:hash) { required(key).filled(:integer) }
+        required(:rows).maybe(:array) { each { hash { required(key).filled(:integer) } } }
+      end
+    end
+    alternatives = nullable_schemas.reduce(:|)
+
+    [schema_with_rows | alternatives, alternatives | schema_with_rows].each do |operation|
+      schema = Dry::Schema.Params do
+        config.validate_keys = true
+        required(:query).schema(operation)
+      end
+
+      %i[count limit offset].each do |key|
+        values = {key.to_s => "2"}
+        result = schema.call("query" => {"options" => values, "rows" => [values]})
+        expect(result).to be_success
+        expect(result.to_h).to eq(query: {options: {key => 2}, rows: [{key => 2}]})
+      end
+      expect(schema.call(query: {options: nil, rows: nil})).to be_success
+      expect(schema.call(query: {options: nil, rows: ""}).to_h).to eq(query: {options: nil, rows: nil})
+    end
+  end
+
   context "with an array with hashes that need coercion" do
     context "with coercion" do
       subject(:schema) do

@@ -151,6 +151,197 @@ RSpec.describe "Params / Macros / array" do
     expect(schema.(items: ["foo", {bar: "other"}])).to be_failure
   end
 
+  it "coerces string keys at the declared array depth" do
+    item = Dry::Schema.Params { required(:id).filled(:integer) }
+    schema = Dry::Schema.Params do
+      config.validate_keys = true
+      required(:rows).array { array(:hash, item) }
+    end
+
+    result = schema.("rows" => [[{"id" => "2"}]])
+    expect(result).to be_success
+    expect(result.to_h).to eq(rows: [[{id: 2}]])
+
+    result = schema.("rows" => [[], [{"id" => "bad"}]])
+    expect(result.to_h).to eq(rows: [[], [{id: "bad"}]])
+    expect(result.errors.to_h).to eq(rows: {1 => {0 => {id: ["must be an integer"]}}})
+  end
+
+  it "uses the keys and constraints of typed hash members in a sum" do
+    member = Types::String.enum("foo") | Types::Hash.schema(bar: Types::String.enum("baz"))
+    schema = Dry::Schema.Params do
+      config.validate_keys = true
+      required(:items).array(member)
+    end
+
+    result = schema.(items: ["foo", {"bar" => "baz"}])
+    expect(result).to be_success
+    expect(result[:items]).to eq(["foo", {bar: "baz"}])
+    expect(schema.(items: [{bar: "other"}]).errors.to_h).to eq(items: {0 => {bar: ["must be one of: baz"]}})
+    expect(schema.(items: [{extra: "baz"}]).errors.to_h).to eq(items: {0 => {extra: ["is not allowed"]}})
+  end
+
+  it "coerces each alternative in a member block independently" do
+    schema = Dry::Schema.Params do
+      config.validate_keys = true
+      required(:rows).array do
+        array(:integer) | hash { required(:id).filled(:integer) }
+      end
+    end
+
+    result = schema.call("rows" => [["2"], {"id" => "3"}])
+
+    expect(result).to be_success
+    expect(result.to_h).to eq(rows: [[2], {id: 3}])
+  end
+
+  it "keeps nested keys when a predicate allows nil members" do
+    schema = Dry::Schema.Params do
+      required(:rows).array { nil? | hash { required(:id).filled(:integer) } }
+    end
+
+    result = schema.call(rows: [nil, {"id" => "3"}])
+
+    expect(result).to be_success
+    expect(result.to_h).to eq(rows: [nil, {id: 3}])
+  end
+
+  it "retains both sides of a member conjunction inside an alternative" do
+    %i[Params JSON].each do |processor|
+      schema = Dry::Schema.public_send(processor) do
+        required(:rows).array do
+          (hash { required(:a).filled(:integer) } & hash { required(:b).filled(:string) }) |
+            hash { required(:c).filled(:integer) }
+        end
+      end
+
+      result = schema.call("rows" => [{"c" => 2}, {"a" => 3, "b" => "ok"}])
+
+      expect(result).to be_success
+      expect(result.to_h).to eq(rows: [{c: 2}, {a: 3, b: "ok"}])
+    end
+  end
+
+  it "coerces hash members using the alternative whose predicates match" do
+    left = Dry::Schema.Params do
+      required(:kind).value(eql?: "left")
+      optional(:value).filled(:integer)
+      optional(:note).filled(:string)
+    end
+    right = Dry::Schema.Params do
+      required(:kind).value(eql?: "right")
+      optional(:value).filled(:string)
+      optional(:qty).filled(:integer)
+    end
+
+    [left, right].permutation do |first, second|
+      schema = Dry::Schema.Params do
+        required(:rows).array { hash(first) | hash(second) }
+        optional(:groups).array { array(:hash, first) | array(:hash, second) }
+      end
+      rows = [{"kind" => "left", "value" => "2", "note" => "memo"},
+              {"kind" => "right", "value" => "2", "qty" => "3"}]
+      expected = [{kind: "left", value: 2, note: "memo"}, {kind: "right", value: "2", qty: 3}]
+
+      result = schema.call("rows" => rows, "groups" => rows.map { |row| [row] })
+      expect(result).to be_success
+      expect(result.to_h).to eq(rows: expected, groups: expected.map { |row| [row] })
+
+      invalid = {kind: "right", qty: "bad"}
+      expect(schema.call(rows: [invalid], groups: [[invalid]]).errors.to_h.keys).to contain_exactly(:rows, :groups)
+    end
+  end
+
+  it "checks each member predicate against the value coerced by its own branch" do
+    upcase = Types::String.constructor(&:upcase)
+    downcase = Types::String.constructor(&:downcase)
+    upper = Dry::Schema.Params { required(:name).value(upcase, eql?: "abc") }
+    lower = Dry::Schema.Params { required(:name).value(downcase, eql?: "ABC") }
+
+    [upper, lower].permutation do |first, second|
+      schema = Dry::Schema.Params do
+        required(:rows).array { (hash(first) | hash(second)) & hash { required(:count).filled(:integer) } }
+      end
+
+      result = schema.call(rows: [{name: "Abc", count: "2"}])
+      expect(result[:rows].first[:count]).to eq(2)
+      expect(result).to be_failure
+      expect(result.errors.to_h.dig(:rows, 0, :name)).not_to be_empty
+    end
+  end
+
+  it "does not validate one scalar alternative against the other's constructor output" do
+    upcase = Types::String.constructor(&:upcase)
+    downcase = Types::String.constructor(&:downcase)
+    schema = Dry::Schema.Params do
+      required(:rows).array { value(upcase, eql?: "abc") | value(downcase, eql?: "ABC") }
+    end
+
+    expect(schema.(rows: ["Abc"]).errors.to_h).to eq(
+      rows: {0 => ["must be equal to abc or must be equal to ABC"]}
+    )
+  end
+
+  it "retains compatible fields from each successful hash alternative" do
+    left, right = %i[x y].map do |key|
+      Dry::Schema.Params do
+        required(:id).filled(:integer)
+        optional(key).filled(:integer)
+      end
+    end
+
+    [left, right].permutation do |first, second|
+      schema = Dry::Schema.Params { required(:rows).value(:array).each { hash(first) | hash(second) } }
+      result = schema.call("rows" => [{"id" => "1", "x" => "2", "y" => "3"}])
+
+      expect(result).to be_success
+      expect(result.to_h).to eq(rows: [{id: 1, x: 2, y: 3}])
+    end
+  end
+
+  it "retains an explicit member constructor when the block allows alternatives" do
+    lowercase = Types::String.constructor(&:downcase)
+    schema = Dry::Schema.Params do
+      required(:values).array(lowercase) { value(:string) | value(:integer) }
+    end
+
+    result = schema.call(values: %w[ABC 23])
+
+    expect(result).to be_success
+    expect(result.to_h).to eq(values: %w[abc 23])
+  end
+
+  it "keeps an explicit constructor when a member block repeats its scalar type" do
+    lowercase = Types::String.constructor(&:downcase)
+    schema = Dry::Schema.Params do
+      required(:values).array(lowercase) { filled(:string) }
+      required(:other).array(lowercase) { value(:string, size?: 1) | value(:string, size?: 2) }
+    end
+
+    expect(schema.(values: ["ABC"], other: %w[A BC]).to_h).to eq(values: ["abc"], other: %w[a bc])
+    expect(schema.(values: [""], other: ["ABC"]).errors.to_h.keys).to contain_exactly(:values, :other)
+  end
+
+  it "keeps the nested keys of either schema declared in an each block" do
+    photo = Dry::Schema.JSON do
+      required(:type).value(eql?: "photo")
+      required(:attributes).hash { required(:url).filled(:string) }
+    end
+    text = Dry::Schema.JSON do
+      required(:type).value(eql?: "text")
+      required(:attributes).hash { required(:body).filled(:string) }
+    end
+    schema = Dry::Schema.JSON do
+      config.validate_keys = true
+      optional(:features).value(:array).each { schema(photo) | schema(text) }
+    end
+
+    features = [{type: "photo", attributes: {url: "file.jpg"}}, {type: "text", attributes: {body: "abc"}}]
+    result = schema.(features: features)
+    expect(result).to be_success
+    expect(result[:features]).to eq(features)
+  end
+
   context "when inherited" do
     subject(:schema) do
       Dry::Schema.Params(parent: parent) do
