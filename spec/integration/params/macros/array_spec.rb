@@ -84,6 +84,19 @@ RSpec.describe "Params / Macros / array" do
     expect(result.errors.to_h).to eq(names: {1 => ["size cannot be less than 2"]})
   end
 
+  it "coerces string keys in a nested array when each receives a schema disjunction" do
+    option = Dry::Schema.Params { required(:id).filled(:integer) }
+    scale = Dry::Schema.Params { required(:options).value(:array).each(:hash, option) }
+    question = Dry::Schema.Params { required(:text).filled(:string) }
+    schema = Dry::Schema.Params do
+      required(:fields).value(:array).each(:hash, scale | question)
+    end
+
+    result = schema.("fields" => [{"options" => [{"id" => "1"}]}, {"text" => "word"}])
+    expect(result).to be_success
+    expect(result[:fields]).to eq([{options: [{id: 1}]}, {text: "word"}])
+  end
+
   context "when inherited" do
     subject(:schema) do
       Dry::Schema.Params(parent: parent) do

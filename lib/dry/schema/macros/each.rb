@@ -54,6 +54,8 @@ module Dry
         def define_member(member, *args, **opts, &block)
           if args.first.is_a?(Processor)
             member.hash(*args, **opts, &block)
+          elsif args.first.equal?(:hash) && args[1].is_a?(::Dry::Logic::Operations::Abstract)
+            member.hash(*args.drop(1), **opts, &block)
           else
             member.value(*args, **opts, &block)
           end
