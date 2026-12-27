@@ -81,6 +81,15 @@ RSpec.describe Dry::Schema, "unexpected keys" do
     expect(schema.(input)).to be_failure
   end
 
+  it "treats percent signs in unexpected keys as literal text" do
+    result = schema.("sales%{tax}" => 5, "rate%" => 1)
+
+    expect(result.errors(full: true).to_h).to include(
+      "sales%{tax}": ["sales%{tax} is not allowed"],
+      "rate%": ["rate% is not allowed"]
+    )
+  end
+
   it "supports meta tags" do
     schema = Dry::Schema.define do
       config.validate_keys = true
