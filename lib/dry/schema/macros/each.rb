@@ -56,6 +56,8 @@ module Dry
             member.hash(*args, **opts, &block)
           elsif args.first.equal?(:hash) && args[1].is_a?(::Dry::Logic::Operations::Abstract)
             member.hash(*args.drop(1), **opts, &block)
+          elsif args.empty? && block
+            member.value(**opts) { expand_schemas(instance_exec(&block)) }
           else
             member.value(*args, **opts, &block)
           end

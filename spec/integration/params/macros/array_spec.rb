@@ -342,6 +342,36 @@ RSpec.describe "Params / Macros / array" do
     expect(result[:features]).to eq(features)
   end
 
+  it "uses schemas returned directly by an each block to coerce nested keys and values" do
+    number = Dry::Schema.Params { required(:id).filled(:integer) }
+    text = Dry::Schema.Params { required(:label).filled(:string) }
+    schema = Dry::Schema.Params do
+      config.validate_keys = true
+      required(:rows).value(:array).each { number | text }
+      required(:others).array { number }
+    end
+
+    result = schema.("rows" => [{"label" => "abc"}, {"id" => "2"}], "others" => [{"id" => "3"}])
+
+    expect(result).to be_success
+    expect(result.to_h).to eq(rows: [{label: "abc"}, {id: 2}], others: [{id: 3}])
+  end
+
+  it "guards a direct schema in a block without rejecting other allowed member types" do
+    number = Dry::Schema.Params { required(:id).filled(:integer) }
+    text = Dry::Schema.Params { required(:label).filled(:string) }
+    schema = Dry::Schema.Params do
+      required(:rows).array { number | text }
+      required(:other).array { number | nil? }
+    end
+
+    result = schema.(rows: [5], other: [nil, {"id" => "3"}])
+
+    expect(result.errors.to_h.keys).to eq([:rows])
+    expect(result.errors.to_h.dig(:rows, 0).first).to include("must be a hash")
+    expect(result[:other]).to eq([nil, {id: 3}])
+  end
+
   context "when inherited" do
     subject(:schema) do
       Dry::Schema.Params(parent: parent) do

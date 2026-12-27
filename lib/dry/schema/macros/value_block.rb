@@ -30,6 +30,17 @@ module Dry
           scoped_value(schema_dsl.types.fetch(name), chain: false)
         end
 
+        # A processor returned by an array member block needs the same hash
+        # check and key coercion as a processor passed directly to each.
+        def expand_schemas(rule)
+          case rule
+          when Processor then hash(rule)
+          when ::Dry::Logic::Operations::Binary
+            rule.new(rule.rules.map { |operand| expand_schemas(operand) })
+          else rule
+          end
+        end
+
         def explicit_scalar?
           custom_type? && !primitive_inferrer[schema_dsl.types.fetch(name)].intersect?([::Array, ::Hash])
         end
