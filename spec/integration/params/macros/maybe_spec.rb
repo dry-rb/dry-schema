@@ -1,6 +1,58 @@
 # frozen_string_literal: true
 
 RSpec.describe "Params / Macros / maybe" do
+  context "with a schema passed after :array" do
+    friend = Dry::Schema.Params do
+      optional(:nickname).filled(:string)
+      optional(:age).filled(:integer)
+    end
+
+    subject(:schema) do
+      Dry::Schema.Params { optional(:friends).maybe(:array, friend) }
+    end
+
+    it "allows an omitted key, nil and an empty array" do
+      expect(schema.({})).to be_success
+      expect(schema.(friends: nil)).to be_success
+      expect(schema.(friends: [])).to be_success
+      expect(schema.(friends: "").to_h).to eql(friends: nil)
+    end
+
+    it "coerces each member and filters undeclared keys" do
+      result = schema.("friends" => [{"age" => "12"}, {"other" => "unknown"}])
+
+      expect(result).to be_success
+      expect(result.to_h).to eql(friends: [{age: 12}, {}])
+    end
+
+    it "uses the member key map even when the schema has no value predicates" do
+      names = Dry::Schema.Params { optional(:nickname) }
+      params = Dry::Schema.Params { optional(:friends).maybe(:array, names) }
+
+      expect(params.(friends: [{other: "unknown"}]).to_h).to eql(friends: [{}])
+    end
+
+    it "checks the collection, member shape and member rules at their own paths" do
+      expect(schema.(friends: {}).errors.to_h).to eql(friends: ["must be an array"])
+      result = schema.(friends: [{nickname: "Ada"}, [], {nickname: ""}])
+      expect(result.errors.to_h).to eql(
+        friends: {1 => ["must be a hash"], 2 => {nickname: ["must be filled"]}}
+      )
+    end
+
+    it "keeps collection predicates and key validation on the declared array" do
+      params = Dry::Schema.Params do
+        config.validate_keys = true
+        required(:friends).maybe(:array, friend, min_size?: 1)
+      end
+
+      expect(params.(friends: nil)).to be_success
+      expect(params.(friends: []).errors.to_h).to eql(friends: ["size cannot be less than 1"])
+      expect(params.("friends" => [{"age" => "12"}])).to be_success
+      expect(params.(friends: [{extra: true}]).errors.to_h).to eql(friends: {0 => {extra: ["is not allowed"]}})
+    end
+  end
+
   context "with an array with hash schema as the member" do
     subject(:schema) do
       Dry::Schema.Params do

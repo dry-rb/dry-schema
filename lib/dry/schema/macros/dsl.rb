@@ -107,15 +107,25 @@ module Dry
         # @example
         #   required(:name).maybe(:string)
         #
+        # @example with a schema for each array member
+        #   optional(:friends).maybe(:array, FriendSchema)
+        #
         # @see Macros::Key#value
         #
         # @return [Macros::Key]
         #
         # @api public
         def maybe(*args, **opts, &block)
+          member = args.delete_at(1) if args.first.equal?(:array) && args[1].is_a?(Processor)
+
           extract_type_spec(args, nullable: true) do |*predicates, type_spec:, type_rule:|
             append_macro(Macros::Maybe) do |macro|
               macro.call(*predicates, type_spec: type_spec, type_rule: type_rule, **opts, &block)
+
+              if member
+                macro.each(:hash, member)
+                type(resolve_type(schema_dsl.types.fetch(name), true))
+              end
             end
           end
         end
