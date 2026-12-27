@@ -12,7 +12,7 @@ module Dry
           super(*args, &nil) unless args.empty?
 
           if args.size.equal?(1) && (op = args.first).is_a?(::Dry::Logic::Operations::Abstract)
-            process_operation(op)
+            type(operation_type(op))
           end
 
           if block
@@ -26,30 +26,16 @@ module Dry
 
         private
 
-        # @api private
-        def process_operation(op)
-          type(hash_type.schema(merge_operation_types(op)))
-        end
-
-        # @api private
-        def hash_type
-          schema_dsl.resolve_type(:hash)
-        end
-
-        # @api private
-        def merge_operation_types(op)
-          op.rules.reduce({}) do |acc, rule|
-            types =
-              case rule
-              when Dry::Logic::Operations::Abstract
-                merge_operation_types(rule)
-              when Processor
-                rule.types
-              else
-                EMPTY_HASH.dup
-              end
-
-            schema_dsl.merge_types(op.class, acc, types)
+        def operation_type(operation)
+          case operation
+          when Processor
+            schema_dsl.resolve_type(:hash).schema(operation.types)
+          when ::Dry::Logic::Operations::Binary
+            left = operation_type(operation.left)
+            right = operation_type(operation.right)
+            schema_dsl.compose_types(operation, left, right)
+          else
+            schema_dsl.resolve_type(:hash).schema(EMPTY_HASH)
           end
         end
 
