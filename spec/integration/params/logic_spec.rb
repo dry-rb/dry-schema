@@ -153,6 +153,82 @@ RSpec.describe Dry::Schema::Params do
     end
   end
 
+  %i[and then].each do |operator|
+    it "retains keys from both sides of #{operator} inside array members" do
+      left = Dry::Schema.Params do
+        required(:rows).array(:hash) { required(:limit).filled(:integer) }
+      end
+      right = Dry::Schema.Params do
+        required(:rows).array(:hash) { required(:offset).filled(:integer) }
+      end
+      schema = Dry::Schema.Params { required(:query).schema(left.public_send(operator, right)) }
+
+      result = schema.call("query" => {"rows" => [{"limit" => "10", "offset" => "5"}]})
+      expect(result).to be_success
+      expect(result.to_h).to eq(query: {rows: [{limit: 10, offset: 5}]})
+
+      errors = schema.call(query: {rows: [{limit: 10}]}).errors.to_h
+      expect(errors).to eq(query: {rows: {0 => {offset: ["is missing"]}}})
+    end
+
+    it "preserves nil coercion when both sides of #{operator} are optional" do
+      left = Dry::Schema.Params { required(:value).maybe(:integer) }
+      right = Dry::Schema.Params { required(:value).maybe(Types::Params::Integer.constrained(gteq: 0)) }
+      schema = Dry::Schema.Params { required(:item).schema(left.public_send(operator, right)) }
+
+      result = schema.call(item: {value: ""})
+      expect(result).to be_success
+      expect(result.to_h).to eq(item: {value: nil})
+    end
+
+    it "accepts a union on one side of #{operator}" do
+      left = Dry::Schema.Params { required(:value).value(Types::Params::String | Types::Params::Integer) }
+      right = Dry::Schema.Params { required(:value).value(:integer) }
+      schema = Dry::Schema.Params { required(:item).schema(left.public_send(operator, right)) }
+
+      result = schema.call(item: {value: "1"})
+      expect(result).to be_success
+      expect(result.to_h).to eq(item: {value: 1})
+      expect(schema.call(item: {value: "one"}).errors.to_h).to eq(item: {value: ["must be an integer"]})
+    end
+
+    it "keeps a nullable constructor when the other side of #{operator} only checks presence" do
+      left = Dry::Schema.Params { required(:value).maybe(:integer) }
+      right = Dry::Schema.Params { required(:value) }
+      schema = Dry::Schema.Params { required(:item).schema(left.public_send(operator, right)) }
+
+      result = schema.(item: {value: ""})
+      expect(result).to be_success
+      expect(result[:item]).to eq(value: nil)
+    end
+
+    it "retains a default on a shared key for #{operator}" do
+      left = Dry::Schema.Params { required(:count).value(Types::Params::Integer.default(5)) }
+      right = Dry::Schema.Params { required(:count).filled(:integer) }
+
+      [left, right].permutation do |first, second|
+        schema = Dry::Schema.Params { required(:item).schema(first.public_send(operator, second)) }
+        result = schema.(item: {})
+        expect(result).to be_success
+        expect(result[:item]).to eq(count: 5)
+      end
+    end
+  end
+
+  it "coerces nested keys of a nullable hash alternative in an implication" do
+    left = Dry::Schema.Params { required(:value).hash { required(:a).filled(:integer) } }
+    hash = Types::Params::Hash.schema(id: Types::Params::Integer)
+    right = Dry::Schema.Params { required(:value).value((Types::Params::Integer | Types::Params::Nil) | hash) }
+    schema = Dry::Schema.Params do
+      config.validate_keys = true
+      required(:item).schema(left.then(right))
+    end
+
+    result = schema.call("item" => {"value" => {"id" => "4"}})
+    expect(result).to be_success
+    expect(result.to_h).to eq(item: {value: {id: 4}})
+  end
+
   context "with an array with deeply nested hashes that need coercion" do
     context "with coercion" do
       subject(:schema) do
