@@ -11,12 +11,12 @@ module Dry
 
       # Thread#[] is fiber-local. Restore the outer call even when a callback
       # runs another schema or raises an exception.
-      def self.within(enabled, steps)
+      def self.within(roots, steps, input)
         previous = Thread.current[KEY]
-        return yield unless enabled || previous
+        return yield unless roots || previous
 
         begin
-          Thread.current[KEY] = enabled ? new(steps) : nil
+          Thread.current[KEY] = roots && new(steps, input, roots)
           yield
         ensure
           Thread.current[KEY] = previous
@@ -25,9 +25,12 @@ module Dry
 
       def self.current = Thread.current[KEY]
 
-      def initialize(steps)
+      attr_reader :keys
+
+      def initialize(steps, input, roots)
         @callbacks = steps.after_steps.key?(:value_coercer) || steps.before_steps.key?(:rule_applier)
         @entries = {}.compare_by_identity
+        @keys = KeyValidator::Alternatives.new(input, roots, @entries) if steps[:key_validator]
       end
 
       def record(output, rules, &failure)
@@ -38,6 +41,7 @@ module Dry
       def carry(source, output)
         return if source.equal?(output)
 
+        keys&.carry(source, output)
         @entries[source]&.each { |rules, (_, failure)| record(output, rules, &failure) }
       end
 

@@ -22,7 +22,9 @@ module Dry
         def try(input)
           tree = project(input)
           candidates = tree.flatten
-          result = select_result(tree, candidates)
+          result = select_result(tree, candidates) do |output, matches|
+            BranchFailures.current&.keys&.record(input, output, candidates, matches)
+          end
           result.failure? && block_given? ? yield(result) : result
         end
 
@@ -52,7 +54,7 @@ module Dry
           matches = candidates.select(&:valid?)
           return failed_result(tree, candidates) if matches.empty?
 
-          combine_matches(matches)
+          combine_matches(matches).tap { |result| yield(result.input, matches) }
         end
 
         def combine_matches(matches)
@@ -64,6 +66,14 @@ module Dry
           else
             matches.first.result
           end
+        end
+
+        def combine(a, b, source = Undefined)
+          output = super
+          keys = BranchFailures.current&.keys
+          keys&.carry(a, output)
+          keys&.carry(b, output)
+          output
         end
 
         def failed_result(tree, candidates)
