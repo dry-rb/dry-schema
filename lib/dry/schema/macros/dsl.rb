@@ -259,8 +259,6 @@ module Dry
               type_predicates = predicate_inferrer[resolved_type]
 
               predicates.replace(type_predicates + predicates) unless type_predicates.empty?
-
-              return self if predicates.empty?
             end
           end
 

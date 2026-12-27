@@ -186,6 +186,8 @@ module Dry
         def visit_predicate(node, opts = EMPTY_HASH)
           name, rest = node
 
+          return if name == :type? && rest[0][1] == ::Object
+
           if name.equal?(:key?)
             handle_key_predicate(rest)
           else

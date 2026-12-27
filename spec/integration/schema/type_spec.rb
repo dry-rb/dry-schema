@@ -135,6 +135,23 @@ RSpec.describe Dry::Schema, "types specs" do
       expect(schema.(stuff: "foo")).to be_success
       expect(schema.(stuff: Object.new)).to be_success
     end
+
+    it "keeps the constructor and explicit rules when the type adds no predicates" do
+      stringify = Types::Any.constructor(&:to_s)
+      schema = Dry::Schema.define do
+        required(:value).value(stringify)
+        required(:filled).filled(stringify)
+        required(:maybe).maybe(stringify, min_size?: 2)
+        required(:block).value(stringify) { size?(2) }
+      end
+
+      result = schema.(value: 1, filled: nil, maybe: 2, block: 3)
+      expect(result.to_h).to eq(value: "1", filled: "", maybe: "2", block: "3")
+      expect(result.errors.to_h).to eq(
+        filled: ["must be filled"], maybe: ["size cannot be less than 2"], block: ["length must be 2"]
+      )
+      expect(schema.(value: 1, filled: 2, maybe: nil, block: 33)).to be_success
+    end
   end
 
   context "using a type object" do

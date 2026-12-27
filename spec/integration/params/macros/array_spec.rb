@@ -61,6 +61,17 @@ RSpec.describe "Params / Macros / array" do
     end
   end
 
+  it "applies constructors without inferred predicates to array members" do
+    stringify = Types::Any.constructor(&:to_s)
+    schema = Dry::Schema.Params do
+      required(:rows).array(stringify)
+    end
+
+    result = schema.(rows: [1, nil])
+    expect(result.to_h).to eq(rows: ["1", ""])
+    expect(result).to be_success
+  end
+
   context "with a sum type as member" do
     it "applies coercion and rules" do
       schema = Dry::Schema.Params {
