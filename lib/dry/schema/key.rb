@@ -137,46 +137,60 @@ module Dry
       #
       # @api private
       class Array < self
-        include ::Dry.Equalizer(:name, :member, :coercer)
+        include ::Dry.Equalizer(:name, :members_by_depth, :coercer)
 
-        attr_reader :member
+        attr_reader :members_by_depth
 
         # @api private
-        def initialize(id, member:, **opts)
+        def initialize(id, member: nil, members_by_depth: {1 => member}, **opts)
           super(id, **opts)
-          @member = member
+          @members_by_depth = members_by_depth
+          @max_depth = members_by_depth.keys.max
         end
 
         # @api private
+        def member = members_by_depth[1]
+
+        # @api private
         def write(source, target)
-          read(source) { |value|
-            target[coerced_name] =
-              if value.is_a?(::Array)
-                value.map { |el| el.is_a?(::Hash) ? member.write(el) : el }
-              else
-                value
-              end
-          }
+          read(source) { |value| target[coerced_name] = write_value(value, 0) }
         end
 
         # @api private
         def coercible(&coercer)
-          new(coercer: coercer, member: member.coercible(&coercer))
+          maps = members_by_depth.transform_values { |map| map.coercible(&coercer) }
+          new(coercer: coercer, members_by_depth: maps)
         end
 
         # @api private
         def stringified
-          new(name: name.to_s, member: member.stringified)
+          new(name: name.to_s, members_by_depth: members_by_depth.transform_values(&:stringified))
         end
 
         # @api private
         def to_dot_notation
-          [:"#{name}[]"].product(member.to_dot_notation).map { |el| el.join(DOT) }
+          members_by_depth.flat_map do |depth, map|
+            prefix = name.to_s + "[]" * depth + DOT
+            map.to_dot_notation.map { |path| prefix + path }
+          end
         end
 
         # @api private
         def dump
-          [name, member.dump]
+          maps = members_by_depth.keys == [1] ? member.dump : members_by_depth.transform_values(&:dump)
+          [name, maps]
+        end
+
+        private
+
+        def write_value(value, depth)
+          if value.is_a?(::Hash) && (map = members_by_depth[depth])
+            map.write(value)
+          elsif value.is_a?(::Array) && depth < @max_depth
+            value.map { |element| write_value(element, depth + 1) }
+          else
+            value
+          end
         end
       end
     end

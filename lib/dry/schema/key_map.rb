@@ -27,6 +27,7 @@ module Dry
       #   KeyMap[:id, :name]
       #   KeyMap[:title, :artist, tags: [:name]]
       #   KeyMap[:title, :artist, [:tags]]
+      #   KeyMap[[:rows, {1 => [:name], 2 => [:id]}]]
       #
       # @return [KeyMap]
       #
@@ -55,7 +56,7 @@ module Dry
             Key::Hash[root, members: KeyMap[*rest]]
           when Array
             root, rest = key
-            Key::Array[root, member: KeyMap[*rest]]
+            array_key(root, rest)
           when Key
             key
           else
@@ -130,6 +131,16 @@ module Dry
       # @return [Array]
       def dump
         keys.map(&:dump)
+      end
+
+      private
+
+      def array_key(root, rest)
+        if rest.is_a?(Hash) && !rest.empty? && rest.keys.all? { |n| n.is_a?(Integer) && n >= 0 }
+          Key::Array[root, members_by_depth: rest.transform_values { |members| KeyMap[*members] }]
+        else
+          Key::Array[root, member: KeyMap[*rest]]
+        end
       end
     end
   end

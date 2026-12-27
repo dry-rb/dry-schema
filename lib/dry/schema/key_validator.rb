@@ -9,7 +9,6 @@ module Dry
     class KeyValidator
       extend ::Dry::Initializer
 
-      MULTI_INDEX_REGEX = /(\[\d+\])+/
       INDEX_REGEX = /\[\d+\]/
       DIGIT_REGEX = /\A\d+\z/
       BRACKETS = "[]"
@@ -39,14 +38,30 @@ module Dry
 
       # @api private
       def validate_path(key_paths, path)
-        if path[MULTI_INDEX_REGEX]
-          key = path.gsub(MULTI_INDEX_REGEX, BRACKETS)
+        if path[INDEX_REGEX]
+          key = normalize_indices(key_paths, path)
           if none_key_paths_match?(key_paths, key)
             arr = path.gsub(INDEX_REGEX) { ".#{_1[1...-1]}" }
             arr.split(DOT).map { DIGIT_REGEX.match?(_1) ? Integer(_1, 10) : _1.to_sym }
           end
         elsif none_key_paths_match?(key_paths, path)
           path
+        end
+      end
+
+      # Constructors may flatten their input before validation. Keep the
+      # original depth wherever the schema actually declares nested arrays.
+      def normalize_indices(key_paths, path)
+        key = path.gsub(INDEX_REGEX, BRACKETS)
+        return key unless key.include?("[][]")
+
+        key.split(DOT).each_with_object(+"") do |part, prefix|
+          prefix << DOT unless prefix.empty?
+          prefix << part
+          next unless part.end_with?("[][]")
+
+          first = prefix.sub(/(?:\[\]){2,}\z/, BRACKETS)
+          prefix.replace(first) unless find_path(key_paths, first + BRACKETS, true)
         end
       end
 

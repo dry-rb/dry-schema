@@ -473,17 +473,33 @@ module Dry
       #
       # @api private
       def key_spec(name, type)
-        if type.respond_to?(:keys)
-          {name => key_map(type.name_key_map)}
-        elsif type.respond_to?(:member)
-          kv = key_spec(name, type.member)
-          kv.equal?(name) ? name : kv.flatten(1)
-        elsif type.meta[:maybe] && type.respond_to?(:right)
-          key_spec(name, type.right)
-        elsif type.respond_to?(:type)
-          key_spec(name, type.type)
+        levels = Hash.new { |hash, depth| hash[depth] = {} }
+        alternatives = type.is_a?(::Array) ? type : [type]
+        alternatives.each { |branch| collect_keys(branch, levels, 0) }
+        return name if levels.empty?
+
+        members = levels.transform_values { |types| key_map(types) }
+        if members.keys == [0]
+          Key::Hash[name, members: members.fetch(0)]
         else
-          name
+          Key::Array[name, members_by_depth: members]
+        end
+      end
+
+      # A sum can declare different keys under the same name, or use a hash
+      # at one depth and an array of hashes at another. Only combine keys
+      # declared at the same depth, before key coercion discards unknown keys.
+      def collect_keys(type, levels, depth)
+        if type.is_a?(::Dry::Types::Composition)
+          collect_keys(type.left, levels, depth)
+          collect_keys(type.right, levels, depth)
+        elsif type.respond_to?(:name_key_map)
+          keys = levels[depth]
+          type.name_key_map.each { |name, key| (keys[name] ||= []) << key.type }
+        elsif type.respond_to?(:type)
+          collect_keys(type.type, levels, depth)
+        elsif type.respond_to?(:member)
+          collect_keys(type.member, levels, depth + 1)
         end
       end
 
