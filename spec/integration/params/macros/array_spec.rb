@@ -1,6 +1,15 @@
 # frozen_string_literal: true
 
 RSpec.describe "Params / Macros / array" do
+  it "checks the shape of an external schema member before applying its rules" do
+    item = Dry::Schema.Params { required(:id).filled(:integer) }
+    schema = Dry::Schema.Params { required(:rows).array(item) }
+
+    result = schema.(rows: [{"id" => "3"}, []])
+    expect(result.to_h).to eq(rows: [{id: 3}, []])
+    expect(result.errors.to_h).to eq(rows: {1 => ["must be a hash"]})
+  end
+
   context "array of hashes" do
     subject(:schema) do
       Dry::Schema.Params do
