@@ -143,6 +143,45 @@ RSpec.describe "Validation hints" do
         ["is missing", "must be a string or must be an array", "size must be 3"]
       )
     end
+
+    it "uses the available hint when the first alternative contributes none" do
+      schema = Dry::Schema.define { required(:tags) { each(:int?) | str? } }
+
+      expect(schema.({}).hints.to_h).to eql(tags: ["must be a string"])
+    end
+  end
+
+  context "with nested schema alternatives" do
+    subject(:schema) do
+      number = Dry::Schema.define { required(:size).filled(:integer, gt?: 1) }
+      text = Dry::Schema.define { required(:size).filled(:string, size?: 4) }
+      age = Dry::Schema.define { required(:age).filled(:integer, lt?: 99) }
+      Dry::Schema.define { required(:item) { (number | text) | age } }
+    end
+
+    it "retains hints for each alternative when the parent is missing" do
+      result = schema.({})
+      alternatives = {or: [{size: ["must be greater than 1 or size must be 4"]},
+                           {age: ["must be less than 99"]}]}
+
+      expect(result.hints.to_h).to eql(item: alternatives)
+      expect(result.messages.to_h).to eql(item: [["is missing"], alternatives])
+    end
+
+    it "omits a branch with failures but no hints" do
+      result = schema.(item: {size: false, age: 100})
+      expect(result.hints.to_h).to eql(item: {size: ["must be greater than 1 or size must be 4"]})
+    end
+
+    it "keeps one entry per alternative after filtering a balanced disjunction" do
+      keys = %i[a b c d]
+      a, b, c, d = keys.map { |key| Dry::Schema.define { required(key).filled(:integer, gt?: 0) } }
+      schema = Dry::Schema.define { required(:item) { (a | b) | (c | d) } }
+
+      expect(schema.({}).hints.to_h).to eql(
+        item: {or: keys.map { |key| {key => ["must be greater than 0"]} }}
+      )
+    end
   end
 
   context "when the message uses input value" do
