@@ -74,6 +74,16 @@ module Dry
         end
 
         # @api private
+        def default_locale
+          messages.default_locale
+        end
+
+        # @api private
+        def metadata(key, options)
+          messages.metadata(key, options)
+        end
+
+        # @api private
         def interpolatable_data(key, options, **data)
           messages.interpolatable_data(key, options, **data)
         end

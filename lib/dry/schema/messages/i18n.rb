@@ -100,28 +100,34 @@ module Dry
           data
         end
 
+        # Only the text should be pluralized or interpolated, and the template
+        # may not have received all its arguments yet.
+        #
+        # @api private
+        def metadata(key, options)
+          entry = translation_entry(key, options)
+          entry = t.(key, **options, skip_interpolation: true) if entry.is_a?(::Proc)
+          entry.is_a?(::Hash) && entry.key?(:text) ? entry.except(:text) : EMPTY_HASH
+        end
+
         # @api private
         def interpolate(key, options, **data)
-          text_key = "#{key}.text"
+          opts = {locale: default_locale, **options, **data}
+          # A fallback locale can have a .text key even if the selected
+          # translation is a plain string. Resolve the parent first.
+          entry = translation_entry(key, opts)
+          key = "#{key}.text" if entry.is_a?(::Hash) && entry.key?(:text)
+          result = t.(key, **opts)
 
-          opts = {
-            locale: default_locale,
-            **options,
-            **data
-          }
-
-          resolved_key = key?(text_key, opts) ? text_key : key
-
-          result = t.(resolved_key, **opts)
-
-          if result.is_a?(::Hash)
-            result[:text]
-          else
-            result
-          end
+          result.is_a?(::Hash) ? result[:text] : result
         end
 
         private
+
+        # @api private
+        def translation_entry(key, options)
+          t.(key, **options.except(:count), resolve: false, skip_interpolation: true)
+        end
 
         # @api private
         def store_translations(data)

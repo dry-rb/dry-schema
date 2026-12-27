@@ -94,16 +94,7 @@ module Dry
 
           return unless path
 
-          result = get(path, opts)
-
-          [
-            Template.new(
-              messages: self,
-              key: path,
-              options: opts
-            ),
-            result[:meta]
-          ]
+          [Template.new(messages: self, key: path, options: opts), metadata(path, opts)]
         end
 
         alias_method :[], :call
@@ -167,6 +158,11 @@ module Dry
         # @api private
         def default_locale
           config.default_locale
+        end
+
+        # @api private
+        def metadata(key, options)
+          get(key, options)[:meta]
         end
 
         # @api private
