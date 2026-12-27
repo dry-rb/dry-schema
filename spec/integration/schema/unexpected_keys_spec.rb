@@ -50,6 +50,19 @@ RSpec.describe Dry::Schema, "unexpected keys" do
       )
   end
 
+  it "retains the input from before key and value coercion on each unexpected key" do
+    params = Dry::Schema.Params do
+      config.validate_keys = true
+      required(:id).filled(:integer)
+    end
+
+    input = {"id" => "1", "extra" => 2, "other" => 3}
+    result = params.(input)
+
+    expect(result.to_h).to eql(id: 1)
+    expect(result.errors.map(&:input)).to eql([input, input])
+  end
+
   it "reports correct index for arrays with more than 10 elements" do
     roles = (0..20).map { |i| {name: "role-#{i}", expires_at: Date.today} }
     roles[17][:foo] = "unexpected"
