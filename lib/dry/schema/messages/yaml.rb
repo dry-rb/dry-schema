@@ -83,16 +83,16 @@ module Dry
           @t = proc { |key, locale: default_locale| get("%<locale>s.#{key}", locale: locale) }
         end
 
-        # Get an array of looked up paths
+        # Expand the locale before inserting literal rule names and paths.
         #
-        # @param [Symbol] predicate
-        # @param [Hash] options
-        #
-        # @return [String]
-        #
-        # @api public
-        def looked_up_paths(predicate, options)
-          super.map { |path| path % {locale: options[:locale] || default_locale} }
+        # @api private
+        def lookup_root(options)
+          evaluated_key(root, options)
+        end
+
+        # @api private
+        def lookup_key?(key, options)
+          key.include?(LOCALE_TOKEN) ? data.key?(key) : key?(key, options)
         end
 
         # Get a message for the given key and its options
@@ -104,7 +104,7 @@ module Dry
         #
         # @api public
         def get(key, options = EMPTY_HASH)
-          data[evaluated_key(key, options)]
+          data.fetch(key) { data[evaluated_key(key, options)] }
         end
 
         # Check if given key is defined
@@ -113,7 +113,7 @@ module Dry
         #
         # @api public
         def key?(key, options = EMPTY_HASH)
-          data.key?(evaluated_key(key, options))
+          data.key?(key) || (key.include?(LOCALE_TOKEN) && data.key?(evaluated_key(key, options)))
         end
 
         # Merge messages from an additional path
@@ -181,7 +181,7 @@ module Dry
         def evaluated_key(key, options)
           return key unless key.include?(LOCALE_TOKEN)
 
-          key % {locale: options[:locale] || default_locale}
+          key.gsub(/%%|%<locale>s/) { |token| token == LOCALE_TOKEN ? options[:locale] || default_locale : "%" }
         end
       end
     end

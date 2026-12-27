@@ -56,6 +56,16 @@ module Dry
         end
 
         # @api private
+        def lookup_root(options)
+          messages.lookup_root(options)
+        end
+
+        # @api private
+        def lookup_key?(key, options)
+          messages.lookup_key?(key, options)
+        end
+
+        # @api private
         def filled_lookup_paths(tokens)
           super(tokens.merge(root: "#{tokens[:root]}.#{namespace}")) + super
         end

@@ -43,6 +43,14 @@ RSpec.describe Dry::Schema::Messages::YAML do
       end
     end
 
+    it "expands the locale only in the configured path, even when the name looks like a token" do
+      backend = described_class.build(lookup_paths: ["%<path>s.%<root>s.%<predicate>s"])
+      backend = backend.merge("%<locale>s.en.dry_schema.errors.filled?" => "required")
+
+      template, = backend[:filled?, path: "%<locale>s"]
+      expect(template.()).to eql("required")
+    end
+
     context "interpolation" do
       subject(:messages) do
         Dry::Schema::Messages::YAML.build.merge(
@@ -85,6 +93,28 @@ RSpec.describe Dry::Schema::Messages::YAML do
         template, = messages[:format?, path: :name]
         expect { template.() }.to raise_error(ArgumentError, /missing keyword: :input/)
       end
+    end
+  end
+
+  describe "#rule" do
+    it "keeps the namespace and rule name literal" do
+      backend = messages.merge(
+        "en.dry_schema.%<locale>s.rules.%<locale>s" => "Literal rule",
+        "en.dry_schema.en.rules.en" => "Locale rule"
+      )
+
+      expect(backend.namespaced("%<locale>s").rule("%<locale>s")).to eql("Literal rule")
+      expect(backend.namespaced("en").rule("%<locale>s")).to be_nil
+    end
+  end
+
+  describe "#get" do
+    it "still expands locale tokens in explicitly supplied keys" do
+      backend = messages.merge("en.en.tax%" => "Tax")
+      key = "%<locale>s.%<locale>s.tax%%"
+
+      expect(backend.key?(key)).to be(true)
+      expect(backend.get(key).fetch(:text)).to eql("Tax")
     end
   end
 
