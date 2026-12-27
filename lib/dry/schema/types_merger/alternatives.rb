@@ -22,7 +22,7 @@ module Dry
         def try(input)
           tree = project(input)
           candidates = tree.flatten
-          result = select_result(candidates)
+          result = select_result(tree, candidates)
           result.failure? && block_given? ? yield(result) : result
         end
 
@@ -43,14 +43,14 @@ module Dry
 
         private
 
-        def select_result(candidates)
+        def select_result(tree, candidates)
           first = candidates.first
           if candidates.all? { |candidate| candidate.value.eql?(first.value) }
             return (candidates.find { |candidate| candidate.result.success? } || first).result
           end
 
           matches = candidates.select(&:valid?)
-          return failed_result(candidates) if matches.empty?
+          return failed_result(tree, candidates) if matches.empty?
 
           combine_matches(matches)
         end
@@ -66,12 +66,37 @@ module Dry
           end
         end
 
-        def failed_result(candidates)
+        def failed_result(tree, candidates)
           output = candidates.map(&:value).reduce { |a, b| combine(a, b) }
+          output = output.dup if output.is_a?(::String)
+          record_failure(tree, output)
+
           if candidates.all? { |candidate| candidate.result.failure? }
             ::Dry::Types::Result::Failure.new(output, candidates.first.result.error)
           else
             ::Dry::Types::Result::Success.new(output)
+          end
+        end
+
+        def record_failure(tree, output)
+          return unless BranchFailures.current
+          return unless output.is_a?(::Hash) || output.is_a?(::Array) || output.is_a?(::String)
+
+          failure = failure_for(tree)
+          return unless failure
+
+          BranchFailures.current.record(output, options[:rules]) do |recheck|
+            recheck ? failure_for(tree) : failure
+          end
+        end
+
+        def failure_for(tree)
+          if tree.is_a?(Candidate)
+            result = tree.rule.(tree.value)
+            result if result.failure?
+          else
+            results = tree.map { |branch| failure_for(branch) }
+            ::Dry::Logic::Result.new(false) { [:or, results.map(&:to_ast)] } if results.all?
           end
         end
       end

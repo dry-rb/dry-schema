@@ -22,6 +22,13 @@ module Dry
 
         private
 
+        def combine(a, b, source)
+          output = super
+          BranchFailures.current&.carry(a, output)
+          BranchFailures.current&.carry(b, output)
+          output
+        end
+
         def resolve(a, b, source) = b.eql?(source) ? a : b
       end
     end

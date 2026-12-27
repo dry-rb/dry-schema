@@ -235,6 +235,46 @@ RSpec.describe Dry::Schema::Params do
     expect(result.to_h).to eq(query: {options: {}})
   end
 
+  it "keeps failures local to the call and revalidates values changed by callbacks" do
+    up = Dry::Schema.Params do
+      required(:v).value(Types::String.constructor(&:upcase), eql?: "mixed")
+    end
+    down = Dry::Schema.Params do
+      required(:v).value(Types::String.constructor(&:downcase), eql?: "MIXED")
+    end
+    nested = Dry::Schema.Params { required(:row).schema(up | down) }
+    schema = Dry::Schema.Params do
+      required(:row).schema(up | down)
+      optional(:replace).value(:bool)
+      after(:value_coercer) do |result|
+        nested.call(row: {v: "mIxEd"})
+        result[:row][:v].replace("mixed") if result[:replace]
+        nil
+      end
+    end
+
+    expect(schema.call(row: {v: "mIxEd"}).errors.to_h).to eq(
+      row: {v: ["must be equal to mixed or must be equal to MIXED"]}
+    )
+    expect(schema.call(row: {v: "mIxEd"}, replace: true)).to be_success
+  end
+
+  it "revalidates a domain object mutated by a callback" do
+    cell = Struct.new(:state)
+    left, right = %i[x y].map do |key|
+      Dry::Schema.Params do
+        required(:v).value(eql?: cell.new(:ready))
+        optional(key).filled(:integer)
+      end
+    end
+    schema = Dry::Schema.Params do
+      required(:row).schema(left | right)
+      after(:value_coercer) { |result| result[:row][:v].state = :ready }
+    end
+
+    expect(schema.call(row: {v: cell.new(:waiting), x: 1, y: 2})).to be_success
+  end
+
   context "with an array with hashes that need coercion" do
     context "with coercion" do
       subject(:schema) do

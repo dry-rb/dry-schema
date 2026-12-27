@@ -391,6 +391,9 @@ module Dry
         end
       end
 
+      # @api private
+      def schema_alternatives? = !!@schema_alternatives
+
       protected
 
       # Build a rule applier
@@ -501,6 +504,7 @@ module Dry
       # at one depth and an array of hashes at another. Only combine keys
       # declared at the same depth, before key coercion discards unknown keys.
       def collect_keys(type, levels, depth)
+        @schema_alternatives ||= type.is_a?(TypesMerger::Alternatives)
         if type.is_a?(::Dry::Types::Composition)
           collect_keys(type.left, levels, depth)
           collect_keys(type.right, levels, depth)
