@@ -17,6 +17,13 @@ RSpec.describe Dry::Schema::JSON, "#json_schema" do
     end
   end
 
+  it "exports an Any constructor without adding a type restriction" do
+    stringify = Types::Any.constructor(&:to_s)
+    schema = Dry::Schema.JSON { required(:value).value(stringify) }
+
+    expect(schema.json_schema).to include(properties: {value: {}}, required: ["value"])
+  end
+
   context "when using a realistic schema with nested data" do
     subject(:schema) do
       Dry::Schema.JSON do

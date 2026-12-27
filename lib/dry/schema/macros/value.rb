@@ -58,7 +58,10 @@ module Dry
             end
           end
 
-          if trace.captures.empty?
+          if trace.captures.empty? && type_spec
+            # Any can carry a constructor without inferring a type predicate.
+            trace << trace.type?(::Object)
+          elsif trace.captures.empty?
             raise ArgumentError, "wrong number of arguments (given 0, expected at least 1)"
           end
 
