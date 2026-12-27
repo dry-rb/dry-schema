@@ -38,6 +38,8 @@ module Dry
               type(updated_type)
             elsif maybe_type?(current_type)
               type(updated_type.optional)
+            else
+              trace << hash?
             end
           end
 

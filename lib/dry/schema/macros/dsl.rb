@@ -70,15 +70,9 @@ module Dry
         #
         # @api public
         def value(*args, **opts, &block)
-          if (type_spec_from_opts = opts[:type_spec])
+          extract_type_spec(args) do |*predicates, type_spec:, type_rule:|
             append_macro(Macros::Value) do |macro|
-              macro.call(*args, type_spec: type_spec_from_opts, **opts, &block)
-            end
-          else
-            extract_type_spec(args) do |*predicates, type_spec:, type_rule:|
-              append_macro(Macros::Value) do |macro|
-                macro.call(*predicates, type_spec: type_spec, type_rule: type_rule, **opts, &block)
-              end
+              macro.call(*predicates, type_spec: type_spec, type_rule: type_rule, **opts, &block)
             end
           end
         end
@@ -266,7 +260,7 @@ module Dry
         # rubocop: disable Metrics/AbcSize
         # rubocop: disable Metrics/CyclomaticComplexity
         # rubocop: disable Metrics/PerceivedComplexity
-        def extract_type_spec(args, nullable: false, set_type: true)
+        def extract_type_spec(args, nullable: false)
           type_spec = args[0] unless schema_or_predicate?(args[0])
 
           predicates = Array(type_spec ? args[1..] : args)
@@ -275,13 +269,14 @@ module Dry
           if type_spec
             resolved_type = resolve_type(type_spec, nullable)
 
-            if type_spec.is_a?(::Array)
+            case type_spec
+            when ::Array
               type_rule = type_spec.map { |ts| new(chain: false).value(ts) }.reduce(:|)
-            elsif type_spec.is_a?(Dry::Types::Sum) && set_type
+            when Dry::Types::Sum
               type_rule = [type_spec.left, type_spec.right].map { |ts|
                 new(klass: Core, chain: false).value(ts)
               }.reduce(:|)
-            elsif type_spec.is_a?(Dry::Types::Intersection) && set_type
+            when Dry::Types::Intersection
               type_rule = [type_spec.left, type_spec.right].map { |ts|
                 new(klass: Core, chain: false).value(ts)
               }.reduce(:&)
@@ -294,7 +289,7 @@ module Dry
             end
           end
 
-          type(resolved_type) if set_type && resolved_type
+          type(resolved_type) if resolved_type
 
           if type_rule
             yield(*predicates, type_spec: nil, type_rule: type_rule)

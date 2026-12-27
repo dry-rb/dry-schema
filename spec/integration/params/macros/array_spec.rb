@@ -106,6 +106,51 @@ RSpec.describe "Params / Macros / array" do
     expect(result[:fields]).to eq([{options: [{id: 1}]}, {text: "word"}])
   end
 
+  it "coerces nested member declarations at the correct array depth" do
+    schema = Dry::Schema.Params do
+      required(:rows).array do
+        filled(:array).each { maybe(:integer) }
+      end
+    end
+
+    result = schema.call("rows" => [["1", ""], ["2"]])
+
+    expect(result).to be_success
+    expect(result.to_h).to eq(rows: [[1, nil], [2]])
+    expect(schema.call(rows: [["bad"]]).errors.to_h).to eq(rows: {0 => {0 => ["must be an integer"]}})
+  end
+
+  it "reports a shape error when a scalar member is passed to a nested schema or each" do
+    item = Dry::Schema.Params { required(:id).filled(:integer) }
+    schema = Dry::Schema.Params do
+      required(:maps).array(:integer) { value(item) }
+      required(:lists).array(:integer) { each { filled(:integer) } }
+    end
+
+    result = schema.call(maps: ["1"], lists: ["2"])
+
+    expect(result.to_h).to eq(maps: [1], lists: [2])
+    expect(result.errors.to_h).to eq(maps: {0 => ["must be a hash"]}, lists: {0 => ["must be an array"]})
+  end
+
+  it "does not iterate malformed rows when each has no preceding array predicate" do
+    schema = Dry::Schema.Params do
+      required(:rows).array { each { filled(:integer) } }
+    end
+
+    result = schema.(rows: [["2"], nil, "bad"])
+    expect(result.to_h).to eq(rows: [[2], nil, "bad"])
+    expect(result.errors.to_h).to eq(rows: {1 => ["must be an array"], 2 => ["must be an array"]})
+  end
+
+  it "validates the hash constraints in a sum used as the member type" do
+    member = Types::String.enum("foo") | Types::Hash.schema(bar: Types::String.enum("baz"))
+    schema = Dry::Schema.Params { required(:items).array(member) }
+
+    expect(schema.(items: ["foo", {bar: "baz"}])).to be_success
+    expect(schema.(items: ["foo", {bar: "other"}])).to be_failure
+  end
+
   context "when inherited" do
     subject(:schema) do
       Dry::Schema.Params(parent: parent) do
