@@ -11,6 +11,7 @@ module Dry
         # rubocop: disable Metrics/PerceivedComplexity
         # rubocop: disable Metrics/AbcSize
         def value(*args, **opts, &block)
+          args.unshift(:hash) if args.first.is_a?(Processor)
           type(:array)
 
           extract_type_spec(args, set_type: false) do |*predicates, type_spec:, type_rule:|
