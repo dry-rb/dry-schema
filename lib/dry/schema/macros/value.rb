@@ -62,7 +62,7 @@ module Dry
             raise ArgumentError, "wrong number of arguments (given 0, expected at least 1)"
           end
 
-          each(type_spec.type.member) if type_spec.respond_to?(:member)
+          each(array_member_type(type_spec)) if type_spec.respond_to?(:member)
 
           self
         end
@@ -83,20 +83,6 @@ module Dry
         # @api private
         def maybe_type?(type)
           type.meta[:maybe].equal?(true)
-        end
-
-        # @api private
-        def build_array_type(array_type, member)
-          if array_type.respond_to?(:of)
-            array_type.of(member)
-          else
-            raise ArgumentError, <<~ERROR.split("\n").join(" ")
-              Cannot define schema for a nominal array type.
-              Array types must be instances of Dry::Types::Array,
-              usually constructed with Types::Constructor(Array) { ... } or
-              Dry::Types['array'].constructor { ... }
-            ERROR
-          end
         end
 
         # @api private

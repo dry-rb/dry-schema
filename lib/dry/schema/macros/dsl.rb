@@ -218,6 +218,36 @@ module Dry
 
         private
 
+        # A block or array member uses the enclosing key's name. Give it a
+        # separate type slot so sibling declarations cannot overwrite it.
+        def scoped_value(type, chain: true)
+          scope = schema_dsl.new(
+            path: path, steps: schema_dsl.steps, macros: schema_dsl.macros, types: {name => type}
+          )
+          Value.new(schema_dsl: scope, name: name, compiler: scope.compiler, chain: chain)
+        end
+
+        # Read the member from the underlying array. A decorator can reapply
+        # the array's constraint or constructor to the result of #member.
+        def array_member_type(array)
+          array = array.type while array.respond_to?(:type)
+          array.member
+        end
+
+        # @api private
+        def build_array_type(array_type, member)
+          if array_type.respond_to?(:of)
+            array_type.of(member)
+          else
+            raise ArgumentError, <<~ERROR.split("\n").join(" ")
+              Cannot define schema for a nominal array type.
+              Array types must be instances of Dry::Types::Array,
+              usually constructed with Types::Constructor(Array) { ... } or
+              Dry::Types['array'].constructor { ... }
+            ERROR
+          end
+        end
+
         # @api private
         def append_macro(macro_type)
           macro = macro_type.new(schema_dsl: schema_dsl, name: name)
