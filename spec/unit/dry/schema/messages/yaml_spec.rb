@@ -67,6 +67,24 @@ RSpec.describe Dry::Schema::Messages::YAML do
         expect(template.(input: "it really")).to eql("it really looks weird")
         expect(meta).to eql(code: "bad")
       end
+
+      it "preserves punctuation and repeated tokens in a translation" do
+        backend = messages.merge("en.dry_schema.errors.discount" => '"%{input}" is 10% of %{input}')
+        template, = backend[:discount, path: :rate]
+
+        expect(template.(input: "total")).to eql('"total" is 10% of total')
+      end
+
+      it "leaves literal backslashes and percent signs untouched" do
+        template, = messages.merge("en.dry_schema.errors.rate" => 'C:\new 100%')[:rate, path: :rate]
+
+        expect(template.()).to eql('C:\new 100%')
+      end
+
+      it "raises for a missing interpolation argument" do
+        template, = messages[:format?, path: :name]
+        expect { template.() }.to raise_error(ArgumentError, /missing keyword: :input/)
+      end
     end
   end
 

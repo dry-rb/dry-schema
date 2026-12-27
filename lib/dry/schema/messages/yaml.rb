@@ -13,12 +13,7 @@ module Dry
       # @api public
       class YAML < Abstract
         LOCALE_TOKEN = "%<locale>s"
-        TOKEN_REGEXP = /%{(\w*)}/
-        EMPTY_CONTEXT = ::Object.new.tap { |ctx|
-          def ctx.context
-            binding
-          end
-        }.freeze.context
+        TOKEN_REGEXP = /%{(\w+)}/
 
         include ::Dry::Equalizer(:data)
 
@@ -150,36 +145,21 @@ module Dry
 
         # @api private
         def interpolatable_data(key, options, **data)
-          tokens = evaluation_context(key, options).fetch(:tokens)
-          data.select { |k,| tokens.include?(k) }
+          tokens = cache.fetch_or_store(get(key, options).fetch(:text)) do |text|
+            text.scan(TOKEN_REGEXP).flatten(1).map(&:to_sym).uniq
+          end
+          data.slice(*tokens)
         end
 
         # @api private
         def interpolate(key, options, **data)
-          evaluator = evaluation_context(key, options).fetch(:evaluator)
-          data.empty? ? evaluator.() : evaluator.(**data)
+          text = get(key, options).fetch(:text)
+          text.gsub(TOKEN_REGEXP) do
+            data.fetch(Regexp.last_match(1).to_sym) { |token| raise ArgumentError, "missing keyword: #{token.inspect}" }
+          end
         end
 
         private
-
-        # @api private
-        def evaluation_context(key, options)
-          cache.fetch_or_store(get(key, options).fetch(:text)) do |input|
-            tokens = input.scan(TOKEN_REGEXP).flatten(1).to_set(&:to_sym)
-            text = input.gsub("%", "#")
-
-            # rubocop:disable Security/Eval
-            evaluator = eval(<<~RUBY, EMPTY_CONTEXT, __FILE__, __LINE__ + 1)
-              -> (#{tokens.map { |token| "#{token}:" }.join(", ")}) { "#{text}" }  # -> (a:, b:) { "Translation #\{a} #\{b}" }
-            RUBY
-            # rubocop:enable Security/Eval
-
-            {
-              tokens: tokens,
-              evaluator: evaluator
-            }
-          end
-        end
 
         # @api private
         def cache
