@@ -39,6 +39,14 @@ RSpec.describe Dry::Schema, "OR messages" do
     end
   end
 
+  it "reports the same type error only once when both branches require a hash" do
+    schema = Dry::Schema.define do
+      required(:item) { hash { required(:name) } | hash { required(:id) } }
+    end
+
+    expect(schema.(item: 5).errors.to_h).to eq(item: ["must be a hash"])
+  end
+
   context "with a predicate and an each operation" do
     subject(:schema) do
       Dry::Schema.define do

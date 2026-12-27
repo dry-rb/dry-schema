@@ -177,6 +177,20 @@ RSpec.describe Dry::Schema::Messages::I18n do
         expect(meta).to eq({})
       end
 
+      it "joins translated text without printing the metadata of each alternative" do
+        schema = Dry::Schema.define do
+          config.messages.backend = :i18n
+          required(:quantity) { int? | str? | bool? }
+        end
+        store_errors(rules: {quantity: {
+          int?: {text: "an integer", code: 101}, str?: {text: "a string", code: 102}, bool?: "a boolean"
+        }})
+
+        errors = schema.(quantity: {}).errors(locale: :en)
+        expect(errors.to_h).to eq(quantity: ["an integer or a string or a boolean"])
+        expect(errors.first.left.first.to_a.map(&:meta)).to eq([{code: 101}, {code: 102}])
+      end
+
       it "can use a proc for a message" do
         store_errors(
           predicate_proc: ->(_path, **opts) { opts[:text] }
