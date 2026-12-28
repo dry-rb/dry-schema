@@ -16,12 +16,13 @@ module Dry
 
       # @api private
       option :key_map
+      option :types
 
       # @api private
       def call(result)
         input = result.to_h
 
-        input_paths = key_paths(input)
+        input_paths = key_paths(input, types)
         key_paths = key_map.to_dot_notation.sort
 
         input_paths.each do |path|
@@ -69,27 +70,42 @@ module Dry
       end
 
       # @api private
-      def key_paths(hash)
+      def key_paths(hash, schema_types)
         hash.flat_map { |key, value|
+          type = schema_types[key.to_s]
+          type = type.right if type.respond_to?(:right) && type.meta[:maybe]
+
           case value
           when ::Hash
-            if value.empty?
+            if value.empty? || open_hash?(type)
               [key.to_s]
             else
-              [key].product(key_paths(hash[key])).map { _1.join(DOT) }
+              [key].product(key_paths(value, nested_types(type))).map { _1.join(DOT) }
             end
           when ::Array
-            hashes_or_arrays = hashes_or_arrays(value)
-
-            if hashes_or_arrays.empty?
-              [key.to_s]
-            else
-              traverse_array(value).map { |sub_path| [key, sub_path].join("") }
-            end
+            array_paths(key, value, type)
           else
             key.to_s
           end
         }
+      end
+
+      # @api private
+      def array_paths(key, value, type)
+        member = type.member if type.respond_to?(:member)
+        return [key.to_s] if open_hash?(member) || hashes_or_arrays(value).empty?
+
+        traverse_array(value, member).map { |sub_path| [key, sub_path].join("") }
+      end
+
+      # @api private
+      def open_hash?(type)
+        type.respond_to?(:primitive) && type.primitive == ::Hash && !type.respond_to?(:keys)
+      end
+
+      # @api private
+      def nested_types(type)
+        type.respond_to?(:name_key_map) ? type.name_key_map.transform_keys(&:to_s) : EMPTY_HASH
       end
 
       # @api private
@@ -100,13 +116,16 @@ module Dry
       end
 
       # @api private
-      def traverse_array(arr)
+      def traverse_array(arr, member)
+        member_types = nested_types(member)
+
         arr.each_with_index.flat_map do |el, idx|
           case el
           when ::Hash
-            key_paths(el).map { ["[#{idx}]", *_1].join(DOT) }
+            key_paths(el, member_types).map { ["[#{idx}]", *_1].join(DOT) }
           when ::Array
-            traverse_array(el).map { ["[#{idx}]", *_1].join("") }
+            nested_member = member.member if member.respond_to?(:member)
+            traverse_array(el, nested_member).map { ["[#{idx}]", *_1].join("") }
           else
             []
           end

@@ -429,7 +429,7 @@ module Dry
       #
       # @api private
       def key_validator
-        KeyValidator.new(key_map: key_map)
+        KeyValidator.new(key_map: key_map, types: types.transform_keys(&:to_s))
       end
 
       # Build a key coercer

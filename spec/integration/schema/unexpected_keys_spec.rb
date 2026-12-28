@@ -20,6 +20,26 @@ RSpec.describe Dry::Schema, "unexpected keys" do
     end
   end
 
+  it "only validates keys in hashes with a nested schema" do
+    schema = Dry::Schema.define do
+      config.validate_keys = true
+
+      required(:addresses).array(:hash)
+      required(:metadata).value(:hash)
+      required(:roles).array(:hash) do
+        required(:name).filled(:string)
+      end
+    end
+
+    input = {
+      addresses: [{number: "42"}],
+      metadata: {nested: {key: true}},
+      roles: [{name: "editor", extra: true}]
+    }
+
+    expect(schema.(input).errors.to_h).to eql(roles: {0 => {extra: ["is not allowed"]}})
+  end
+
   it "adds error messages about unexpected keys" do
     input = {
       foo: "unexpected",
