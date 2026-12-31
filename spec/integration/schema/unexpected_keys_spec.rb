@@ -368,4 +368,100 @@ RSpec.describe Dry::Schema, "unexpected keys" do
         .to eql({unexpected_key: ["is not allowed"]})
     end
   end
+
+  context "with validate_keys disabled in a nested schema" do
+    it "does not validate keys in the nested schema but still validates siblings" do
+      schema = Dry::Schema.JSON do
+        config.validate_keys = true
+
+        required(:unvalidated).hash do
+          config.validate_keys = false
+        end
+
+        required(:validated).hash do
+          required(:foo).filled(:string)
+        end
+      end
+
+      result = schema.(
+        unvalidated: {foo: "bar"},
+        validated: {foo: "bar", biz: "baz"}
+      )
+
+      expect(result.errors.to_h).to eql(validated: {biz: ["is not allowed"]})
+    end
+
+    it "does not raise when the unvalidated schema is defined last" do
+      schema = Dry::Schema.JSON do
+        config.validate_keys = true
+
+        required(:validated).hash do
+          required(:foo).filled(:string)
+        end
+
+        required(:unvalidated).hash do
+          config.validate_keys = false
+        end
+      end
+
+      result = schema.(
+        unvalidated: {foo: "bar"},
+        validated: {foo: "bar", biz: "baz"}
+      )
+
+      expect(result.errors.to_h).to eql(validated: {biz: ["is not allowed"]})
+    end
+
+    it "respects validate_keys from a composed schema" do
+      unvalidated = Dry::Schema.JSON do
+        config.validate_keys = false
+      end
+
+      schema = Dry::Schema.JSON do
+        config.validate_keys = true
+
+        required(:unvalidated).hash(unvalidated)
+      end
+
+      expect(schema.(unvalidated: {foo: "bar"})).to be_success
+    end
+
+    it "does not validate keys in array members" do
+      schema = Dry::Schema.JSON do
+        config.validate_keys = true
+
+        required(:roles).array(:hash) do
+          config.validate_keys = false
+
+          required(:name).filled(:string)
+        end
+      end
+
+      expect(schema.(roles: [{name: "admin", extra: true}])).to be_success
+    end
+  end
+
+  context "with validate_keys enabled only in a nested schema" do
+    it "validates keys in the nested schema only" do
+      schema = Dry::Schema.JSON do
+        required(:validated).hash do
+          config.validate_keys = true
+
+          required(:foo).filled(:string)
+        end
+
+        required(:unvalidated).hash do
+          required(:foo).filled(:string)
+        end
+      end
+
+      result = schema.(
+        validated: {foo: "bar", biz: "baz"},
+        unvalidated: {foo: "bar", biz: "baz"},
+        top_level: true
+      )
+
+      expect(result.errors.to_h).to eql(validated: {biz: ["is not allowed"]})
+    end
+  end
 end
