@@ -34,6 +34,12 @@ module Dry
 
             import_steps(schema)
 
+            path = array_type?(current_type) ? "#{name}[]" : name.to_s
+            schema_dsl.register_key_validation(
+              path, schema.schema_dsl.config.validate_keys,
+              schema.schema_dsl.key_validation_decisions
+            )
+
             if !custom_type? || array_type?(current_type) || hash_type?(current_type)
               type(updated_type)
             elsif maybe_type?(current_type)
@@ -101,6 +107,12 @@ module Dry
 
         # @api private
         def import_steps(schema)
+
+            path = array_type?(current_type) ? "#{name}[]" : name.to_s
+            schema_dsl.register_key_validation(
+              path, schema.schema_dsl.config.validate_keys,
+              schema.schema_dsl.key_validation_decisions
+            )
           schema_dsl.steps.import_callbacks(Path[[*path, name]], schema.steps)
         end
 
