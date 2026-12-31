@@ -26,6 +26,14 @@ module Dry
 
         private
 
+        def register_key_validation(definition)
+          validate = definition.config.validate_keys
+          # Untouched nested schemas follow the parent's setting
+          validate = nil if validate.equal?(definition.inherited_validate_keys)
+          path = array_type?(parent_type) ? "#{name}[]" : name.to_s
+          schema_dsl.register_key_validation(path, validate, definition.key_validation_decisions)
+        end
+
         # @api private
         def process_operation(op)
           type(hash_type.schema(merge_operation_types(op)))
@@ -58,6 +66,7 @@ module Dry
         def define(*args, &)
           definition = schema_dsl.new(path: schema_dsl.path, &)
           schema = definition.call
+          register_key_validation(definition)
           type_schema =
             if array_type?(parent_type)
               build_array_type(parent_type, definition.strict_type_schema)
