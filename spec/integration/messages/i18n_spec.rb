@@ -248,4 +248,16 @@ RSpec.describe Dry::Schema::Messages::I18n do
       end
     end
   end
+
+  describe "available locales" do
+    it "does not mutate I18n.available_locales when storing translations" do
+      I18n.config.available_locales = [:pl]
+
+      messages
+
+      expect(I18n.available_locales).to eq([:pl])
+    ensure
+      I18n.config.available_locales = [:en, :pl]
+    end
+  end
 end
