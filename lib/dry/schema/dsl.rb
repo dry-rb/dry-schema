@@ -197,7 +197,9 @@ module Dry
 
         result_steps = all_steps.inject { |result, steps| result.merge(steps) }
 
-        result_steps[:key_validator] = key_validator if config.validate_keys
+if config.validate_keys || key_validation_decisions.value?(true)
+          result_steps[:key_validator] = key_validator
+        end
         result_steps[:key_coercer] = key_coercer
         result_steps[:value_coercer] = value_coercer
         result_steps[:rule_applier] = rule_applier
@@ -212,12 +214,16 @@ module Dry
       #
       # @api private
       def merge(other)
-        new(
+        merged = new(
           parent: parents + other.parents,
           macros: macros + other.macros,
           types: types.merge(other.types),
           steps: steps.merge(other.steps)
         )
+        merged.key_validation_decisions
+          .merge!(key_validation_decisions)
+          .merge!(other.key_validation_decisions)
+        merged
       end
 
       # Cast this DSL into a rule object
@@ -302,7 +308,34 @@ module Dry
       #
       # @api private
       def new(klass: self.class, **options, &)
-        klass.new(**options, processor_type: processor_type, config: config, &)
+        dsl = klass.new(**options, processor_type: processor_type, config: config.dup, &)
+        dsl.instance_variable_set(:@inherited_validate_keys, config.validate_keys)
+        dsl
+      end
+
+      # Record whether keys under a nested schema should be validated,
+      # independently of this schema's own `validate_keys` setting.
+      #
+      # @api private
+      def register_key_validation(path, validate, nested_decisions = {})
+        key_validation_decisions[path] = validate unless validate.nil?
+        nested_decisions.each do |nested_path, nested_validate|
+          key_validation_decisions[[path, nested_path].join(DOT)] = nested_validate
+        end
+      end
+
+      # @api private
+      def key_validation_decisions
+        @key_validation_decisions ||= {}
+      end
+
+      # The `validate_keys` value inherited from the parent schema, if any.
+      # A nested schema that leaves it untouched follows the parent instead
+      # of recording a decision of its own.
+      #
+      # @api private
+      def inherited_validate_keys
+        @inherited_validate_keys if instance_variable_defined?(:@inherited_validate_keys)
       end
 
       # Set a type for the given key name
@@ -429,7 +462,15 @@ module Dry
       #
       # @api private
       def key_validator
-        KeyValidator.new(key_map: key_map)
+        decisions = parents.reduce({}) do |all, parent|
+          parent_dsl = parent.respond_to?(:schema_dsl) ? parent.schema_dsl : parent
+          all.merge(parent_dsl.key_validation_decisions)
+        end
+        KeyValidator.new(
+          key_map: key_map,
+          validate_keys: config.validate_keys,
+          key_validation_decisions: decisions.merge(key_validation_decisions)
+        )
       end
 
       # Build a key coercer

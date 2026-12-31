@@ -17,6 +17,13 @@ module Dry
       # @api private
       option :key_map
 
+      # Whether keys are validated at the root of the schema
+      option :validate_keys, default: -> { true }
+
+      # Per-path overrides for nested schemas, keyed by dot-notation path
+      # (array members use a `[]` suffix, e.g. "roles[]")
+      option :key_validation_decisions, default: -> { {} }
+
       # @api private
       def call(result)
         input = result.to_h
@@ -25,6 +32,8 @@ module Dry
         key_paths = key_map.to_dot_notation.sort
 
         input_paths.each do |path|
+          next unless validate_keys_at?(path)
+
           error_path = validate_path(key_paths, path)
 
           next unless error_path
@@ -36,6 +45,25 @@ module Dry
       end
 
       private
+
+      # The nearest enclosing nested-schema decision wins; paths without
+      # one follow the root setting.
+      def validate_keys_at?(path)
+        segments = path.gsub(INDEX_REGEX, BRACKETS).split(DOT)
+        decision = nil
+        decision_depth = -1
+
+        key_validation_decisions.each do |decision_path, validate|
+          decision_segments = decision_path.split(DOT)
+          next unless decision_segments.size > decision_depth
+          next unless segments.first(decision_segments.size) == decision_segments
+
+          decision = validate
+          decision_depth = decision_segments.size
+        end
+
+        decision.nil? ? validate_keys : decision
+      end
 
       # @api private
       def validate_path(key_paths, path)
