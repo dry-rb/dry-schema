@@ -37,7 +37,9 @@ module Dry
           #
           # @api public
           def dump
-            @dump ||= [*left, *right].map(&:dump).join(" #{messages[:or]} ")
+            @dump ||= [*left, *right].map { |message|
+              message.is_a?(Message) ? message.text : message.dump
+            }.join(" #{messages[:or]} ")
           end
           alias_method :to_s, :dump
 

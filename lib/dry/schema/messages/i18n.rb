@@ -32,7 +32,15 @@ module Dry
         def get(key, options = EMPTY_HASH)
           return unless key
 
-          result = t.(key, locale: default_locale, **options)
+          result = begin
+            t.(key, locale: default_locale, **options)
+          rescue ::I18n::InvalidPluralizationData
+            # The translation carries meta-data alongside plural forms in
+            # its text entry, so I18n cannot pluralize the whole hash.
+            # Fetch it without a count to read the meta-data; the text is
+            # pluralized when the template is interpolated.
+            t.(key, locale: default_locale, **options.except(:count))
+          end
 
           if result.is_a?(Hash)
             text = result[:text]
