@@ -215,6 +215,61 @@ RSpec.describe Dry::Schema::Messages::I18n do
         end
       end
 
+      context "with meta-data and plural forms" do
+        it "pluralizes the text and returns the meta-data" do
+          store_errors(
+            stock: {
+              text: {one: "one item", other: "%{count} items"},
+              code: 123
+            }
+          )
+
+          template, meta = messages[:stock, path: :quantity, count: 2]
+
+          expect(template.()).to eql("2 items")
+          expect(meta).to eql(code: 123)
+        end
+
+        it "pluralizes the singular form" do
+          store_errors(
+            stock: {
+              text: {one: "one item", other: "%{count} items"},
+              code: 123
+            }
+          )
+
+          template, meta = messages[:stock, path: :quantity, count: 1]
+
+          expect(template.()).to eql("one item")
+          expect(meta).to eql(code: 123)
+        end
+      end
+
+      context "with meta-data in an OR message" do
+        it "joins the texts and keeps the meta-data on the messages" do
+          store_translations(
+            errors: {
+              rules: {
+                quantity: {
+                  int?: {text: "an integer", code: 101},
+                  str?: {text: "a string", code: 102}
+                }
+              }
+            }
+          )
+
+          schema = Dry::Schema.define do
+            config.messages.backend = :i18n
+            required(:quantity) { int? | str? }
+          end
+
+          errors = schema.call(quantity: {}).errors(locale: :en)
+
+          expect(errors.to_h).to eql(quantity: ["an integer or a string"])
+          expect(errors.to_a.first.to_a.map(&:meta)).to eql([{code: 101}, {code: 102}])
+        end
+      end
+
       context "with meta-data and arg type" do
         it "returns a template for a specific rule, meta and default arg type" do
           store_errors(
