@@ -106,6 +106,8 @@ en:
           range: "must be within %{size_left} - %{size_right} bytes long"
 
       uri?: "is not a valid URI"
+
+      uri_rfc3986?: "is not a valid URI"
       
       uuid_v1?: "is not a valid UUID"
 
