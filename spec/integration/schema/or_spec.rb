@@ -488,4 +488,41 @@ RSpec.describe Dry::Schema, "OR messages" do
       )
     end
   end
+
+  # https://github.com/dry-rb/dry-schema/issues/541
+  context "with grouped alternatives of nested schemas" do
+    subject(:schema) do
+      a, b, c, d = %i[a b c d].map do |key|
+        Dry::Schema.define { required(key).filled(:integer, gt?: 0) }
+      end
+
+      Dry::Schema.define { required(:item) { (a | b) | (c | d) } }
+    end
+
+    it "provides error messages for all alternatives" do
+      expect(schema.(item: {}).errors.to_h).to eql(
+        item: {
+          or: [
+            {a: ["is missing"]},
+            {b: ["is missing"]},
+            {c: ["is missing"]},
+            {d: ["is missing"]}
+          ]
+        }
+      )
+    end
+
+    it "provides hints for all alternatives" do
+      expect(schema.({}).hints.to_h).to eql(
+        item: {
+          or: [
+            {a: ["must be greater than 0"]},
+            {b: ["must be greater than 0"]},
+            {c: ["must be greater than 0"]},
+            {d: ["must be greater than 0"]}
+          ]
+        }
+      )
+    end
+  end
 end

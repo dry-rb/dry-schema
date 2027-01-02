@@ -31,7 +31,54 @@ module Dry
 
           # @api private
           def filter(messages, opts)
-            Array(messages).flatten.reject { |msg| exclude?(msg, opts) }.uniq
+            Array(messages).flatten.filter_map { |msg| filter_message(msg, opts) }.uniq
+          end
+
+          # @api private
+          def filter_message(msg, opts)
+            case msg
+            when Array
+              msg.filter_map { |m| filter_message(m, opts) }
+            when Message::Or::MultiPath
+              left = filter_side(msg.left, opts)
+              right = filter_side(msg.right, opts)
+
+              if empty_side?(left)
+                empty_side?(right) ? nil : right
+              elsif empty_side?(right)
+                left
+              else
+                Message::Or::MultiPath.new(wrap_side(left), wrap_side(right))
+              end
+            when Message::Or::SinglePath
+              left = msg.left.filter_map { |m| filter_message(m, opts) }
+              right = msg.right.filter_map { |m| filter_message(m, opts) }
+
+              unless left.empty? && right.empty?
+                Message::Or::SinglePath.new(left, right, msg.messages)
+              end
+            else
+              msg unless exclude?(msg, opts)
+            end
+          end
+
+          # @api private
+          def filter_side(side, opts)
+            if side.is_a?(Array)
+              side.filter_map { |msg| filter_message(msg, opts) }
+            else
+              filter_message(side, opts)
+            end
+          end
+
+          # @api private
+          def empty_side?(side)
+            side.nil? || (side.is_a?(Array) && side.empty?)
+          end
+
+          # @api private
+          def wrap_side(side)
+            Message::Or::MultiPath.handler(side) ? side : [side]
           end
 
           # @api private
@@ -40,6 +87,8 @@ module Dry
           # rubocop: disable Metrics/CyclomaticComplexity
           def exclude?(messages, opts)
             Array(messages).all? do |msg|
+              next false unless msg.respond_to?(:predicate)
+
               hints = opts.hints.reject { |h|
                 msg.eql?(h) || h.predicate.eql?(:filled?)
               }

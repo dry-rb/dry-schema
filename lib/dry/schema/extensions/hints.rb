@@ -22,14 +22,22 @@ module Dry
         class SinglePath
           # @api private
           def hint?
-            false
+            to_a.any?(&:hint?)
           end
         end
 
         class MultiPath
           # @api private
+          class MessageArray
+            # @api private
+            def hint?
+              @messages.any?(&:hint?)
+            end
+          end
+
+          # @api private
           def hint?
-            false
+            messages.any?(&:hint?)
           end
         end
       end
