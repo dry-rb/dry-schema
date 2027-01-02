@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Fixed
 
+- Add the missing error message for the `uri_rfc3986?` predicate. Previously, a value failing the predicate raised `Dry::Schema::MissingMessageError` when errors were read. (@parndt)
+
 ### Security
 
 [Unreleased]: https://github.com/dry-rb/dry-schema/compare/v1.17.0...main
